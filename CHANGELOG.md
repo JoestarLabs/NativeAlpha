@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.9](https://github.com/JoestarLabs/NativeAlpha/compare/v1.6.8...v1.6.9) (2026-12-03)
+
+
+### Bug Fixes
+
+* **deps:** update androidx dependencies ([6f80b0a](https://github.com/JoestarLabs/NativeAlpha/commit/6f80b0acb103fbba288b2b682d1343f0f73cfd4a))
+
 ## [1.6.8](https://github.com/JoestarLabs/NativeAlpha/compare/v1.6.7...v1.6.8) (2026-11-28)
 
 
