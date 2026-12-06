@@ -22,9 +22,10 @@ object ProcessUtils {
         id: Int,
         activityManager: ActivityManager,
     ) {
+        val currentPid = Process.myPid()
         for (processInfo in activityManager.runningAppProcesses.orEmpty()) {
             val processName = processInfo.processName ?: continue
-            if (processName.endsWith(":web_sandbox_$id")) {
+            if (processName.endsWith(":web_sandbox_$id") && processInfo.pid != currentPid) {
                 Process.killProcess(processInfo.pid)
             }
         }

@@ -561,7 +561,7 @@ public class WebViewActivity extends AppCompatActivity
 								if (event.getPointerCount() == 3
 										&& DataManager.getInstance().getSettings().isThreeFingerMultitouch()) {
 									WebApp predecessor = DataManager.getInstance().getPredecessor(webappID);
-									if (predecessor != null) {
+									if (predecessor != null && predecessor.getID() != webappID) {
 										WebViewLauncher.startWebView(predecessor, WebViewActivity.this);
 										finish();
 									}
@@ -573,7 +573,7 @@ public class WebViewActivity extends AppCompatActivity
 								if (event.getPointerCount() == 3
 										&& DataManager.getInstance().getSettings().isThreeFingerMultitouch()) {
 									WebApp successor = DataManager.getInstance().getSuccessor(webappID);
-									if (successor != null) {
+									if (successor != null && successor.getID() != webappID) {
 										WebViewLauncher.startWebView(successor, WebViewActivity.this);
 										finish();
 									}

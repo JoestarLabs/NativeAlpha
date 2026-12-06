@@ -180,6 +180,7 @@ object WebViewLauncher {
             return false
         }
         val callerTaskId = if (c is Activity) c.taskId else -1
+        val callerSlot = if (c is Activity) getSandboxSlotForClass(c.javaClass) else Const.NO_CONTAINER
         val activityManager = c.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
 
         if (activityManager != null &&
@@ -190,7 +191,7 @@ object WebViewLauncher {
 
         val targetSlot =
             if (webapp.isUseContainer) {
-                selectSandboxSlot(webapp, activityManager, excludedSlot, allowEviction)
+                selectSandboxSlot(webapp, activityManager, excludedSlot, callerSlot, allowEviction)
             } else {
                 Const.NO_CONTAINER
             }
@@ -277,6 +278,7 @@ object WebViewLauncher {
         webapp: WebApp,
         activityManager: ActivityManager?,
         excludedSlot: Int,
+        callerSlot: Int,
         allowEviction: Boolean,
     ): Int {
         val preferredSlot = webapp.containerId
@@ -328,21 +330,37 @@ object WebViewLauncher {
             return lastSlot
         }
 
-        // Priority 1b: After a main-process restart, recover/reclaim this webapp's last dynamic slot
-        // recorded in appTasks so a second process cannot open its WebView data directory.
+        // When this process has no cached slot record for webapp (e.g., after a main-process restart),
+        // any running sandbox process with no live task and no known owner in lastSlotForWebApp could
+        // still hold webapp's WebView data directory lock from an earlier dynamic slot whose task was
+        // removed. Reclaim those untracked orphan cached processes before allocating a slot.
+        if (lastSlot == null) {
+            val knownOwnedSlots = lastSlotForWebApp.values.toHashSet()
+            val orphanSlots =
+                runningProcessSlots.filter { slot ->
+                    slot !in busySlots && slot != callerSlot && slot !in knownOwnedSlots
+                }
+            for (orphanSlot in orphanSlots) {
+                ProcessUtils.killWebSandbox(orphanSlot, activityManager)
+                clearSlotOwner(orphanSlot)
+                runningProcessSlots.remove(orphanSlot)
+            }
+        }
+
+        // Priority 1b: After a main-process restart, recover this webapp's last dynamic slot
+        // recorded in appTasks.
         if (lastSlot == null && previousTaskSlot != Const.NO_CONTAINER && previousTaskSlot !in busySlots) {
-            if (previousTaskSlot in runningProcessSlots) {
+            if (previousTaskSlot in runningProcessSlots && previousTaskSlot != callerSlot) {
                 ProcessUtils.killWebSandbox(previousTaskSlot, activityManager)
                 clearSlotOwner(previousTaskSlot)
             }
             return previousTaskSlot
         }
 
-        // Priority 1c: Use preferredSlot when not busy. If its cached process is running and not
-        // known to belong to another webapp, reclaim it so we never start a second process on the
-        // same WebView data directory after a main-process restart.
+        // Priority 1c: Use preferredSlot when not busy. Never kill the caller's own slot, and
+        // preserve another known app's warm cache in the same process when idle slots are available.
         if (preferredSlot in SANDBOX_ACTIVITIES.indices && preferredSlot !in busySlots) {
-            if (preferredSlot !in runningProcessSlots) {
+            if (preferredSlot !in runningProcessSlots || preferredSlot == callerSlot) {
                 return preferredSlot
             }
             val ownedByAnotherKnownApp =
@@ -363,10 +381,14 @@ object WebViewLauncher {
 
         // Priority 3: Reclaim a running cached process that has no live task, killing it first for a clean start.
         val reclaimSlot =
-            if (preferredSlot in SANDBOX_ACTIVITIES.indices && preferredSlot !in busySlots) {
+            if (preferredSlot in SANDBOX_ACTIVITIES.indices &&
+                preferredSlot !in busySlots &&
+                preferredSlot != callerSlot
+            ) {
                 preferredSlot
             } else {
-                SANDBOX_ACTIVITIES.indices.firstOrNull { it !in busySlots } ?: Const.NO_CONTAINER
+                SANDBOX_ACTIVITIES.indices.firstOrNull { it !in busySlots && it != callerSlot }
+                    ?: Const.NO_CONTAINER
             }
         if (reclaimSlot != Const.NO_CONTAINER) {
             ProcessUtils.killWebSandbox(reclaimSlot, activityManager)
@@ -378,7 +400,7 @@ object WebViewLauncher {
         if (!allowEviction) {
             return Const.NO_CONTAINER
         }
-        val lruSlot = lruLiveSlots.lastOrNull { it != excludedSlot }
+        val lruSlot = lruLiveSlots.lastOrNull { it != excludedSlot && it != callerSlot }
         return lruSlot
             ?: if (preferredSlot in SANDBOX_ACTIVITIES.indices) preferredSlot else 0
     }
