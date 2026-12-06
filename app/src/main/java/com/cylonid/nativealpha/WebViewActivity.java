@@ -214,15 +214,58 @@ public class WebViewActivity extends AppCompatActivity
 	protected void onCreate(Bundle savedInstanceState) {
 		super.onCreate(savedInstanceState);
 
+		webappID = getIntent().getIntExtra(Const.INTENT_WEBAPPID, -1);
+		EntryPointUtils.entryPointReached();
+		webapp = DataManager.getInstance().getWebApp(webappID);
+
+		if (webapp == null) {
+			// Toast is shown in getWebApp method
+			finishAndRemoveTask();
+			return;
+		}
+
+		boolean isSandboxActivity = WebViewLauncher.isSandboxActivity(this.getClass());
+		if (webapp.isUseContainer() != isSandboxActivity) {
+			ShortcutIconUtils.syncPinnedShortcutIntents(this, DataManager.getInstance().getActiveWebsites());
+			WebViewLauncher.startWebView(webapp, this);
+			finishAndRemoveTask();
+			return;
+		}
+
+		if (WebViewLauncher.moveOtherExistingTaskToFront(webapp, this)) {
+			ShortcutIconUtils.syncPinnedShortcutIntents(this, DataManager.getInstance().getActiveWebsites());
+			finishAndRemoveTask();
+			return;
+		}
+
+		if (isSandboxActivity) {
+			if (!SandboxManager.isValidSandboxId(webapp.getContainerId())) {
+				Timber.e("Invalid containerId %d for sandboxed WebView", webapp.getContainerId());
+				finishAndRemoveTask();
+				return;
+			}
+			if (SandboxManager.getInstance().isCurrentProcessUsedByAnotherApp(webapp)) {
+				int currentSlot = WebViewLauncher.getSandboxSlotForClass(this.getClass());
+				if (WebViewLauncher.startWebViewExcludingSlot(webapp, currentSlot, this)) {
+					ShortcutIconUtils.syncPinnedShortcutIntents(this, DataManager.getInstance().getActiveWebsites());
+					finishAndRemoveTask();
+					return;
+				}
+				SandboxManager.getInstance().unregisterCurrentProcessWebApp();
+				SandboxManager.getInstance().unregisterWebAppFromSandbox(webapp.getContainerId());
+				if (!WebViewLauncher.startWebViewInNewProcess(webapp, this)) {
+					finishAndRemoveTask();
+				}
+				return;
+			}
+		}
+
 		adblockLifecycleHelper = new AdblockLifecycleHelper(this);
 		adblockLifecycleHelper.trySyncOperation(() -> {
 			adFilter = AdblockLifecycleHelper.initAdFilter(getApplicationContext());
 		});
 
 		adblockProviderApiHelper = new AdblockProviderApiHelper(adFilter);
-		webappID = getIntent().getIntExtra(Const.INTENT_WEBAPPID, -1);
-		EntryPointUtils.entryPointReached();
-		webapp = DataManager.getInstance().getWebApp(webappID);
 		getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
 			@Override
 			public void handleOnBackPressed() {
@@ -230,25 +273,20 @@ public class WebViewActivity extends AppCompatActivity
 			}
 		});
 
-		if (webapp == null) {
-			// Toast is shown in getWebApp method
-			finish();
-		} else {
-			// Set the task description as early as possible so Recent Apps shows
-			// the web app label instead of the generic app name.
-			mCurrentTaskIcon = ShortcutIconUtils.getIcon(this, webapp.getID());
-			if (mCurrentTaskIcon == null) {
-				mCurrentTaskIcon = ShortcutIconUtils.createMonogramIcon(webapp.getTitle(), 192);
-			}
-			updateTaskDescription(webapp.getTitle(), mCurrentTaskIcon);
-			if (webapp.isBiometricProtection()) {
-				promptForBiometricUnlock(() -> {
-					setupWebView();
-					startAutoreloadIfEnabled();
-				});
-			} else {
+		// Set the task description as early as possible so Recent Apps shows
+		// the web app label instead of the generic app name.
+		mCurrentTaskIcon = ShortcutIconUtils.getIcon(this, webapp.getID());
+		if (mCurrentTaskIcon == null) {
+			mCurrentTaskIcon = ShortcutIconUtils.createMonogramIcon(webapp.getTitle(), 192);
+		}
+		updateTaskDescription(webapp.getTitle(), mCurrentTaskIcon);
+		if (webapp.isBiometricProtection()) {
+			promptForBiometricUnlock(() -> {
 				setupWebView();
-			}
+				startAutoreloadIfEnabled();
+			});
+		} else {
+			setupWebView();
 		}
 	}
 
@@ -273,31 +311,30 @@ public class WebViewActivity extends AppCompatActivity
 		String processName = Application.getProcessName();
 		String packageName = this.getPackageName();
 
-		// Sandboxed Web App is openend in main process using an old shortcut
-		if (packageName.equals(processName) && webapp.isUseContainer()) {
-			if (!WebViewLauncher.startWebViewInNewProcess(webapp, this)) {
-				finish();
-			}
-			return;
-		}
-
 		if (!packageName.equals(processName)) {
 			if (!SandboxManager.isValidSandboxId(webapp.getContainerId())) {
 				Timber.e("Invalid containerId %d for sandboxed WebView", webapp.getContainerId());
-				finish();
+				finishAndRemoveTask();
 				return;
 			}
-			if (SandboxManager.getInstance().isSandboxUsedByAnotherApp(webapp)) {
+			if (SandboxManager.getInstance().isCurrentProcessUsedByAnotherApp(webapp)) {
+				int currentSlot = WebViewLauncher.getSandboxSlotForClass(this.getClass());
+				if (WebViewLauncher.startWebViewExcludingSlot(webapp, currentSlot, this)) {
+					finishAndRemoveTask();
+					return;
+				}
+				SandboxManager.getInstance().unregisterCurrentProcessWebApp();
 				SandboxManager.getInstance().unregisterWebAppFromSandbox(webapp.getContainerId());
 				if (!WebViewLauncher.startWebViewInNewProcess(webapp, this)) {
-					finish();
+					finishAndRemoveTask();
 				}
 				return;
 			}
 			try {
-				SandboxManager.getInstance().registerWebAppToSandbox(webapp);
-				WebView.setDataDirectorySuffix(
-						webapp.getContainerId() + webapp.getAlphanumericBaseUrl() + "_" + webapp.getID());
+				if (!SandboxManager.getInstance().isCurrentProcessInitializedFor(webapp)) {
+					WebView.setDataDirectorySuffix(SandboxManager.getDataDirectorySuffix(webapp));
+				}
+				SandboxManager.getInstance().registerCurrentProcessWebApp(webapp);
 			} catch (IllegalStateException e) {
 				Timber.e(e, "Failed to set data directory suffix");
 			}
@@ -743,12 +780,37 @@ public class WebViewActivity extends AppCompatActivity
 	@Override
 	protected void onResume() {
 		super.onResume();
+		if (isFinishing()) {
+			return;
+		}
 		int new_id = getIntent().getIntExtra(Const.INTENT_WEBAPPID, -1);
 
 		if (new_id != webappID) {
 			WebApp new_webapp = DataManager.getInstance().getWebApp(new_id);
-			if (new_webapp == null || !WebViewLauncher.startWebViewInNewProcess(new_webapp, this)) {
-				finish();
+			if (wv != null && webapp != null) {
+				getIntent().putExtra(Const.INTENT_WEBAPPID, webappID);
+			}
+			if (new_webapp == null) {
+				if (wv == null) {
+					finishAndRemoveTask();
+				}
+				return;
+			}
+			int currentSlot = WebViewLauncher.getSandboxSlotForClass(this.getClass());
+			boolean launched;
+			if (new_webapp.isUseContainer() && currentSlot != Const.NO_CONTAINER) {
+				launched = WebViewLauncher.startWebViewExcludingSlot(new_webapp, currentSlot, this);
+				if (!launched) {
+					SandboxManager.getInstance().unregisterCurrentProcessWebApp();
+					SandboxManager.getInstance().unregisterWebAppFromSandbox(new_webapp.getContainerId());
+					launched = WebViewLauncher.startWebViewInNewProcess(new_webapp, this);
+				}
+			} else {
+				WebViewLauncher.startWebView(new_webapp, this);
+				launched = true;
+			}
+			if (!launched && wv == null) {
+				finishAndRemoveTask();
 			}
 			return;
 		}

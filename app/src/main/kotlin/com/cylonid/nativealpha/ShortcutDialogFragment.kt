@@ -395,7 +395,7 @@ class ShortcutDialogFragment : DialogFragment() {
             ShortcutIconUtils.saveIcon(currentActivity, currentWebapp.ID, bitmap)
         }
 
-        val intent = WebViewLauncher.createWebViewIntent(currentWebapp, currentActivity) ?: return
+        val intent = WebViewLauncher.createShortcutIntent(currentWebapp, currentActivity) ?: return
 
         val icon: IconCompat =
             if (bitmap != null) {
@@ -405,9 +405,10 @@ class ShortcutDialogFragment : DialogFragment() {
             }
 
         if (ShortcutManagerCompat.isRequestPinShortcutSupported(currentActivity)) {
+            val shortcutId = "webapp_${currentWebapp.ID}"
             val pinShortcutInfo =
                 ShortcutInfoCompat
-                    .Builder(currentActivity, finalTitle)
+                    .Builder(currentActivity, shortcutId)
                     .setIcon(icon)
                     .setShortLabel(finalTitle)
                     .setLongLabel(finalTitle)
@@ -415,7 +416,7 @@ class ShortcutDialogFragment : DialogFragment() {
                     .build()
             val newScId = pinShortcutInfo.id
             val scManager = App.getAppContext().getSystemService(ShortcutManager::class.java)
-            if (scManager?.pinnedShortcuts?.none { it.id == newScId } == true) {
+            if (scManager?.pinnedShortcuts?.none { it.isEnabled && it.id == newScId } == true) {
                 ShortcutManagerCompat.requestPinShortcut(currentActivity, pinShortcutInfo, null)
             } else {
                 NotificationUtils.showToast(currentActivity, getString(R.string.shortcut_already_exists))
