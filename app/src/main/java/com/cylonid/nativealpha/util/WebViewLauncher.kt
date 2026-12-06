@@ -8,6 +8,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
+import android.provider.Settings
 import android.widget.Toast
 import androidx.annotation.VisibleForTesting
 import androidx.core.net.toUri
@@ -53,8 +54,15 @@ object WebViewLauncher {
     private data class SlotRecord(
         val webappId: Int,
         val pendingUntilElapsedMs: Long = 0L,
+        val bootCount: Int = -1,
     ) {
-        fun isPending(nowElapsedMs: Long): Boolean = pendingUntilElapsedMs > nowElapsedMs
+        fun isPending(
+            nowElapsedMs: Long,
+            currentBootCount: Int,
+        ): Boolean =
+            pendingUntilElapsedMs > nowElapsedMs &&
+                pendingUntilElapsedMs - nowElapsedMs <= PENDING_CLAIM_TTL_MS &&
+                (bootCount < 0 || bootCount == currentBootCount)
     }
 
     private val SANDBOX_ACTIVITIES: Array<Class<out Activity>> =
@@ -121,14 +129,25 @@ object WebViewLauncher {
     @JvmStatic
     fun getLastSandboxSlot(webappId: Int): Int = lastSlotForWebApp[webappId] ?: Const.NO_CONTAINER
 
+    private fun currentBootCount(context: Context): Int =
+        runCatching {
+            Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, 0)
+        }.getOrDefault(0)
+
     private fun assignSlotOwner(
         slotOwners: MutableMap<Int, SlotRecord>,
         webappId: Int,
         slot: Int,
         pendingUntilElapsedMs: Long = 0L,
+        bootCount: Int = -1,
     ) {
         slotOwners.entries.removeIf { it.value.webappId == webappId && it.key != slot }
-        slotOwners[slot] = SlotRecord(webappId = webappId, pendingUntilElapsedMs = pendingUntilElapsedMs)
+        slotOwners[slot] =
+            SlotRecord(
+                webappId = webappId,
+                pendingUntilElapsedMs = pendingUntilElapsedMs,
+                bootCount = bootCount,
+            )
     }
 
     private fun recordObservedLiveOccupant(
@@ -136,20 +155,21 @@ object WebViewLauncher {
         webappId: Int,
         slot: Int,
         nowElapsedMs: Long,
+        currentBootCount: Int,
     ) {
         if (slot !in SANDBOX_ACTIVITIES.indices || webappId < 0) return
         val existing = slotOwners[slot]
-        if (existing != null && existing.isPending(nowElapsedMs) && existing.webappId != webappId) {
+        if (existing != null && existing.isPending(nowElapsedMs, currentBootCount) && existing.webappId != webappId) {
             // Preserve an accepted pending handoff rather than replacing it with the outgoing occupant.
             return
         }
-        if (existing != null && existing.webappId == webappId && existing.isPending(nowElapsedMs)) {
+        if (existing != null && existing.webappId == webappId && existing.isPending(nowElapsedMs, currentBootCount)) {
             slotOwners[slot] = SlotRecord(webappId = webappId, pendingUntilElapsedMs = 0L)
             return
         }
         val hasPendingElsewhere =
             slotOwners.any { (otherSlot, record) ->
-                otherSlot != slot && record.webappId == webappId && record.isPending(nowElapsedMs)
+                otherSlot != slot && record.webappId == webappId && record.isPending(nowElapsedMs, currentBootCount)
             }
         if (!hasPendingElsewhere) {
             assignSlotOwner(slotOwners, webappId, slot, pendingUntilElapsedMs = 0L)
@@ -172,8 +192,14 @@ object WebViewLauncher {
                 val valueParts = parts[1].split(':')
                 val webappId = valueParts[0].toIntOrNull()
                 val pendingUntil = valueParts.getOrNull(1)?.toLongOrNull() ?: 0L
+                val bootCount = valueParts.getOrNull(2)?.toIntOrNull() ?: -1
                 if (slot != null && slot in SANDBOX_ACTIVITIES.indices && webappId != null && webappId >= 0) {
-                    result[slot] = SlotRecord(webappId = webappId, pendingUntilElapsedMs = pendingUntil)
+                    result[slot] =
+                        SlotRecord(
+                            webappId = webappId,
+                            pendingUntilElapsedMs = pendingUntil,
+                            bootCount = bootCount,
+                        )
                 }
             }
         }
@@ -193,6 +219,8 @@ object WebViewLauncher {
                         append(record.webappId)
                         append(':')
                         append(record.pendingUntilElapsedMs)
+                        append(':')
+                        append(record.bootCount)
                         append('\n')
                     }
                 }
@@ -269,6 +297,7 @@ object WebViewLauncher {
             if (lockHandle != null && stateFile != null) {
                 val (raf, fileLock) = lockHandle
                 try {
+                    var readFailed = false
                     val slotOwners =
                         try {
                             readPersistedSlotOwnersOrThrow(stateFile)
@@ -277,16 +306,19 @@ object WebViewLauncher {
                             if (requireSharedLock && defaultOnLockFailure != null) {
                                 return@withLock defaultOnLockFailure()
                             }
+                            readFailed = true
                             LinkedHashMap()
                         }
                     var committed = false
                     val commit: () -> Unit = {
-                        writePersistedSlotOwnersOrThrow(stateFile, slotOwners)
-                        syncInMemoryCacheFrom(slotOwners)
-                        committed = true
+                        if (!readFailed) {
+                            writePersistedSlotOwnersOrThrow(stateFile, slotOwners)
+                            syncInMemoryCacheFrom(slotOwners)
+                            committed = true
+                        }
                     }
                     val result = block(slotOwners, commit)
-                    if (!committed) {
+                    if (!committed && !readFailed) {
                         runCatching { commit() }
                             .onFailure { Timber.w(it, "Failed to persist sandbox slot registry") }
                     }
@@ -330,11 +362,18 @@ object WebViewLauncher {
         slot: Int,
         webappId: Int,
         ttlMs: Long = PENDING_CLAIM_TTL_MS,
+        bootCount: Int = currentBootCount(context),
     ) {
         if (slot !in SANDBOX_ACTIVITIES.indices || webappId < 0) return
         val untilMs = SystemClock.elapsedRealtime() + ttlMs
         withCrossProcessSlotLock(context) { slotOwners, _ ->
-            assignSlotOwner(slotOwners, webappId, slot, pendingUntilElapsedMs = untilMs)
+            assignSlotOwner(
+                slotOwners = slotOwners,
+                webappId = webappId,
+                slot = slot,
+                pendingUntilElapsedMs = untilMs,
+                bootCount = bootCount,
+            )
         }
     }
 
@@ -347,6 +386,7 @@ object WebViewLauncher {
     ) {
         withCrossProcessSlotLock(context) { slotOwners, _ ->
             val nowMs = SystemClock.elapsedRealtime()
+            val bootCount = currentBootCount(context)
             val closedSlots = LinkedHashSet<Int>()
             val activeOtherSlots = HashSet<Int>()
             for (task in activityManager.appTasks.orEmpty()) {
@@ -362,7 +402,7 @@ object WebViewLauncher {
                 } else if (slot != Const.NO_CONTAINER && taskInfo.numActivities > 0) {
                     activeOtherSlots.add(slot)
                     if (id >= 0) {
-                        recordObservedLiveOccupant(slotOwners, id, slot, nowMs)
+                        recordObservedLiveOccupant(slotOwners, id, slot, nowMs, bootCount)
                     }
                 }
             }
@@ -491,9 +531,18 @@ object WebViewLauncher {
                 return@withCrossProcessSlotLock true
             }
 
+            val bootCount = currentBootCount(c)
             val targetSlot =
                 if (webapp.isUseContainer) {
-                    selectSandboxSlot(webapp, activityManager, excludedSlot, callerSlot, allowEviction, slotOwners)
+                    selectSandboxSlot(
+                        webapp = webapp,
+                        activityManager = activityManager,
+                        excludedSlot = excludedSlot,
+                        callerSlot = callerSlot,
+                        allowEviction = allowEviction,
+                        slotOwners = slotOwners,
+                        currentBootCount = bootCount,
+                    )
                 } else {
                     Const.NO_CONTAINER
                 }
@@ -505,7 +554,13 @@ object WebViewLauncher {
             val previousSlotOwners = LinkedHashMap(slotOwners)
             if (webapp.isUseContainer) {
                 val pendingUntil = SystemClock.elapsedRealtime() + PENDING_CLAIM_TTL_MS
-                assignSlotOwner(slotOwners, webapp.ID, targetSlot, pendingUntilElapsedMs = pendingUntil)
+                assignSlotOwner(
+                    slotOwners = slotOwners,
+                    webappId = webapp.ID,
+                    slot = targetSlot,
+                    pendingUntilElapsedMs = pendingUntil,
+                    bootCount = bootCount,
+                )
                 try {
                     commit()
                 } catch (t: Throwable) {
@@ -613,6 +668,7 @@ object WebViewLauncher {
         callerSlot: Int,
         allowEviction: Boolean,
         slotOwners: MutableMap<Int, SlotRecord>,
+        currentBootCount: Int,
     ): Int {
         val preferredSlot = webapp.containerId
         if (activityManager == null) {
@@ -641,6 +697,7 @@ object WebViewLauncher {
 
         val busySlots = HashSet<Int>()
         val lruLiveSlots = ArrayList<Int>()
+        val liveTasksBySlot = HashMap<Int, MutableList<ActivityManager.AppTask>>()
         var previousTaskSlot = Const.NO_CONTAINER
         if (excludedSlot != Const.NO_CONTAINER) {
             busySlots.add(excludedSlot)
@@ -655,8 +712,9 @@ object WebViewLauncher {
                 if (baseId != webapp.ID) {
                     busySlots.add(slot)
                     lruLiveSlots.add(slot)
+                    liveTasksBySlot.getOrPut(slot) { ArrayList() }.add(task)
                     if (baseId >= 0) {
-                        recordObservedLiveOccupant(slotOwners, baseId, slot, nowMs)
+                        recordObservedLiveOccupant(slotOwners, baseId, slot, nowMs, currentBootCount)
                     }
                 }
             } else if (baseId == webapp.ID && previousTaskSlot == Const.NO_CONTAINER) {
@@ -666,7 +724,7 @@ object WebViewLauncher {
 
         val pendingOtherSlots =
             slotOwners.entries
-                .filter { (_, record) -> record.webappId != webapp.ID && record.isPending(nowMs) }
+                .filter { (_, record) -> record.webappId != webapp.ID && record.isPending(nowMs, currentBootCount) }
                 .mapTo(HashSet()) { it.key }
         val unavailableSlots = HashSet(busySlots).apply { addAll(pendingOtherSlots) }
 
@@ -740,17 +798,28 @@ object WebViewLauncher {
         if (!allowEviction) {
             return Const.NO_CONTAINER
         }
-        val lruSlot =
+        val evictSlot =
             lruLiveSlots.lastOrNull { it != excludedSlot && it != callerSlot && it !in pendingOtherSlots }
                 ?: lruLiveSlots.lastOrNull { it != excludedSlot && it != callerSlot }
-        if (lruSlot != null) {
-            return lruSlot
+                ?: if (preferredSlot in SANDBOX_ACTIVITIES.indices &&
+                    preferredSlot != excludedSlot &&
+                    preferredSlot != callerSlot
+                ) {
+                    preferredSlot
+                } else {
+                    SANDBOX_ACTIVITIES.indices.firstOrNull { it != excludedSlot && it != callerSlot }
+                        ?: Const.NO_CONTAINER
+                }
+        if (evictSlot != Const.NO_CONTAINER && evictSlot != callerSlot) {
+            // Reset the evicted slot's live task and process before startActivity so the incoming
+            // webapp starts in a clean process instead of colliding and redirecting in a loop.
+            for (evictedTask in liveTasksBySlot[evictSlot].orEmpty()) {
+                runCatching { evictedTask.finishAndRemoveTask() }
+            }
+            ProcessUtils.killWebSandbox(evictSlot, activityManager)
+            slotOwners.remove(evictSlot)
         }
-        if (preferredSlot in SANDBOX_ACTIVITIES.indices && preferredSlot != excludedSlot && preferredSlot != callerSlot) {
-            return preferredSlot
-        }
-        return SANDBOX_ACTIVITIES.indices.firstOrNull { it != excludedSlot && it != callerSlot }
-            ?: Const.NO_CONTAINER
+        return evictSlot
     }
 
     @JvmStatic
