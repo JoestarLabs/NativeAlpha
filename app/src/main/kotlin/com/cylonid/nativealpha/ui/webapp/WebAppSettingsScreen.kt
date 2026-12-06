@@ -100,6 +100,7 @@ import com.cylonid.nativealpha.util.Const
 import com.cylonid.nativealpha.util.DateUtils
 import com.cylonid.nativealpha.util.ProcessUtils
 import com.cylonid.nativealpha.util.ShortcutIconUtils
+import com.cylonid.nativealpha.util.WebViewLauncher
 import java.util.Calendar
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -149,11 +150,37 @@ fun WebAppSettingsScreen(
             dataManager.saveGlobalSettings()
         } else {
             if (activityManager != null) {
+                val closedSlots = mutableSetOf<Int>()
+                val activeOtherSlots = mutableSetOf<Int>()
                 for (task in activityManager.appTasks.orEmpty()) {
-                    val id = task.taskInfo?.baseIntent?.getIntExtra(Const.INTENT_WEBAPPID, -1) ?: -1
-                    if (id == webappId) task.finishAndRemoveTask()
+                    val taskInfo = runCatching { task.taskInfo }.getOrNull() ?: continue
+                    val baseIntent = taskInfo.baseIntent ?: continue
+                    val id = baseIntent.getIntExtra(Const.INTENT_WEBAPPID, -1)
+                    val slot = WebViewLauncher.getSandboxSlotForComponent(baseIntent.component)
+                    if (id == webappId) {
+                        if (slot != Const.NO_CONTAINER) {
+                            closedSlots.add(slot)
+                        }
+                        runCatching { task.finishAndRemoveTask() }
+                    } else if (slot != Const.NO_CONTAINER && taskInfo.numActivities > 0) {
+                        activeOtherSlots.add(slot)
+                    }
                 }
-                ProcessUtils.killWebSandbox(currentDraft.containerId, activityManager)
+                val lastSlot = WebViewLauncher.getLastSandboxSlot(webappId)
+                if (lastSlot != Const.NO_CONTAINER) {
+                    closedSlots.add(lastSlot)
+                }
+                if (initialWebApp.containerId != Const.NO_CONTAINER) {
+                    closedSlots.add(initialWebApp.containerId)
+                }
+                if (currentDraft.containerId != Const.NO_CONTAINER) {
+                    closedSlots.add(currentDraft.containerId)
+                }
+                for (slot in closedSlots) {
+                    if (slot !in activeOtherSlots) {
+                        ProcessUtils.killWebSandbox(slot, activityManager)
+                    }
+                }
             }
             dataManager.replaceWebApp(currentDraft)
             ShortcutIconUtils.syncPinnedShortcutIntents(context, dataManager.activeWebsites)
