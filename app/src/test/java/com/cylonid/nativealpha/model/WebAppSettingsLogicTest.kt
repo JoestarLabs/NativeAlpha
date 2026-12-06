@@ -157,12 +157,12 @@ class WebAppSettingsLogicTest {
         org.junit.Assert.assertNotNull("SandboxManager instance should not be null", manager)
 
         manager.nextContainer = 0
-        for (i in 0 until 8) {
+        for (i in 0 until SandboxManager.NUM_OF_SANDBOXES) {
             val containerId = manager.calculateNextFreeContainerId()
             assertEquals("Container ID should match index in sequence", i, containerId)
         }
         val wrappedContainerId = manager.calculateNextFreeContainerId()
-        assertEquals("Container ID should wrap around to 0 after 8 containers", 0, wrappedContainerId)
+        assertEquals("Container ID should wrap around to 0 after 16 containers", 0, wrappedContainerId)
     }
 
     @Test
@@ -174,7 +174,7 @@ class WebAppSettingsLogicTest {
         webApp.isUseContainer = true
         webApp.containerId = SandboxManager.getInstance().calculateNextFreeContainerId()
         assertTrue(webApp.isUseContainer)
-        assertTrue(webApp.containerId in 0..7)
+        assertTrue(webApp.containerId in 0 until SandboxManager.NUM_OF_SANDBOXES)
 
         webApp.isUseContainer = false
         webApp.containerId = Const.NO_CONTAINER
