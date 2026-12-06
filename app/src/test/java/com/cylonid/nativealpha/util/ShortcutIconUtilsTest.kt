@@ -303,4 +303,67 @@ class ShortcutIconUtilsTest {
         assertTrue(stable.isEnabled)
         assertTrue(legacy.isEnabled)
     }
+
+    @Test
+    fun testRapidDeleteThenEnableLeavesShortcutEnabledRegardlessOfWorkerOrder() {
+        val scManager = context.getSystemService(android.content.pm.ShortcutManager::class.java)!!
+        val intent =
+            android.content.Intent(context, com.cylonid.nativealpha.ShortcutLauncherActivity::class.java).apply {
+                action = android.content.Intent.ACTION_VIEW
+                putExtra(Const.INTENT_WEBAPPID, 16)
+            }
+        scManager.requestPinShortcut(
+            android.content.pm.ShortcutInfo
+                .Builder(context, "webapp_16")
+                .setShortLabel("App 16")
+                .setIntent(intent)
+                .build(),
+            null,
+        )
+
+        val deleteJob = ShortcutIconUtils.deleteShortcutsJob(listOf(16), context)
+        val enableJob = ShortcutIconUtils.enableShortcutsJob(listOf(16), context)
+        kotlinx.coroutines.runBlocking {
+            deleteJob?.join()
+            enableJob?.join()
+        }
+
+        val shortcut = scManager.pinnedShortcuts.first { it.id == "webapp_16" }
+        assertTrue("Restored shortcut must stay enabled after rapid delete -> undo", shortcut.isEnabled)
+    }
+
+    @Test
+    fun testLegacyShortcutNamedWebAppIdDoesNotMatchOtherAppOnDeleteOrEnable() {
+        val scManager = context.getSystemService(android.content.pm.ShortcutManager::class.java)!!
+        val app3Intent =
+            android.content.Intent(context, com.cylonid.nativealpha.ShortcutLauncherActivity::class.java).apply {
+                action = android.content.Intent.ACTION_VIEW
+                putExtra(Const.INTENT_WEBAPPID, 3)
+            }
+        scManager.requestPinShortcut(
+            android.content.pm.ShortcutInfo
+                .Builder(context, "webapp_7")
+                .setShortLabel("webapp_7")
+                .setIntent(app3Intent)
+                .build(),
+            null,
+        )
+
+        kotlinx.coroutines.runBlocking {
+            ShortcutIconUtils.deleteShortcutsJob(listOf(7), context)?.join()
+        }
+        assertTrue(
+            "Deleting app 7 must not disable app 3's legacy shortcut titled webapp_7",
+            scManager.pinnedShortcuts.first { it.id == "webapp_7" }.isEnabled,
+        )
+
+        scManager.disableShortcuts(listOf("webapp_7"))
+        kotlinx.coroutines.runBlocking {
+            ShortcutIconUtils.enableShortcutsJob(listOf(7), context)?.join()
+        }
+        assertFalse(
+            "Enabling app 7 must not re-enable app 3's disabled legacy shortcut titled webapp_7",
+            scManager.pinnedShortcuts.first { it.id == "webapp_7" }.isEnabled,
+        )
+    }
 }

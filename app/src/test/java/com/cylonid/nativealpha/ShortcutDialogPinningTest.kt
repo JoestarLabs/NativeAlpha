@@ -188,4 +188,67 @@ class ShortcutDialogPinningTest {
         assertTrue(pinned)
         assertTrue(pinRequested)
     }
+
+    @Test
+    fun testLegacyShortcutNamedWebAppIdForAnotherAppUsesDistinctIdAndDoesNotTakeOverPin() {
+        scManager.requestPinShortcut(buildPlatformShortcut("webapp_7", 3, "webapp_7"), null)
+        scManager.disableShortcuts(listOf("webapp_7"))
+
+        val resolvedId = ShortcutDialogFragment.resolveShortcutId(7, scManager.pinnedShortcuts)
+        assertEquals("webapp_7_1", resolvedId)
+
+        var pinnedId: String? = null
+        var updated = false
+        val compat = buildCompatShortcut(resolvedId, 7, "App 7")
+
+        val pinned =
+            ShortcutDialogFragment.pinOrEnableShortcut(
+                context = context,
+                scManager = scManager,
+                pinShortcutInfo = compat,
+                webappId = 7,
+                requestPin = { _, info ->
+                    pinnedId = info.id
+                    true
+                },
+                updateShortcut = { _, _ ->
+                    updated = true
+                    true
+                },
+            )
+
+        assertTrue(pinned)
+        assertEquals("webapp_7_1", pinnedId)
+        assertFalse(updated)
+        assertFalse(
+            "App 3's disabled legacy shortcut named webapp_7 must stay disabled",
+            scManager.pinnedShortcuts.first { it.id == "webapp_7" }.isEnabled,
+        )
+    }
+
+    @Test
+    fun testEnabledLegacyShortcutNamedWebAppIdForAnotherAppDoesNotSuppressDuplicateCheck() {
+        scManager.requestPinShortcut(buildPlatformShortcut("webapp_7", 3, "webapp_7"), null)
+
+        val resolvedId = ShortcutDialogFragment.resolveShortcutId(7, scManager.pinnedShortcuts)
+        assertEquals("webapp_7_1", resolvedId)
+
+        var pinnedId: String? = null
+        val compat = buildCompatShortcut(resolvedId, 7, "App 7")
+
+        val pinned =
+            ShortcutDialogFragment.pinOrEnableShortcut(
+                context = context,
+                scManager = scManager,
+                pinShortcutInfo = compat,
+                webappId = 7,
+                requestPin = { _, info ->
+                    pinnedId = info.id
+                    true
+                },
+            )
+
+        assertTrue(pinned)
+        assertEquals("webapp_7_1", pinnedId)
+    }
 }
