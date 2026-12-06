@@ -348,14 +348,6 @@ object ShortcutIconUtils {
             existing.flags == expected.flags
     }
 
-    private fun resolveEffectiveWebApp(webApp: WebApp): WebApp {
-        if (webApp.isOverrideGlobalSettings) {
-            return webApp
-        }
-        val globalWebApp = DataManager.getInstance().settings?.globalWebApp ?: return webApp
-        return webApp.deepCopy().apply { copySettings(globalWebApp) }
-    }
-
     @JvmStatic
     fun syncPinnedShortcutIntents(
         context: Context,
@@ -389,8 +381,7 @@ object ShortcutIconUtils {
                                 .firstOrNull { it != null && it.isActiveEntry && it.ID == webAppId }
                                 ?: webAppsById[webAppId]
                                 ?: continue
-                        val effectiveWebApp = resolveEffectiveWebApp(storedWebApp)
-                        val expectedIntent = WebViewLauncher.createWebViewIntent(effectiveWebApp, appContext) ?: continue
+                        val expectedIntent = WebViewLauncher.createShortcutIntent(storedWebApp, appContext) ?: continue
                         if (!intentsMatchForLaunch(info.intent, expectedIntent)) {
                             val builder =
                                 ShortcutInfo
