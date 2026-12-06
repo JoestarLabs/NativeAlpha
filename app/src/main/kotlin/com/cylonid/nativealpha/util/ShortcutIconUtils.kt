@@ -281,21 +281,60 @@ object ShortcutIconUtils {
             deleteIcon(appContext, id)
         }
         val manager = appContext.getSystemService(ShortcutManager::class.java) ?: return
+        val idSet = removableWebAppIds.toSet()
+        val stableIds = idSet.map { "webapp_$it" }.toSet()
         ioScope.launch {
-            runCatching {
-                val toDisable = mutableListOf<String>()
-                for (info in manager.pinnedShortcuts) {
-                    val id =
-                        info.intent?.getIntExtra(Const.INTENT_WEBAPPID, -1) ?: -1
-                    if (removableWebAppIds.contains(id)) {
-                        toDisable.add(info.id)
+            shortcutUpdateMutex.withLock {
+                runCatching {
+                    val toDisable = mutableListOf<String>()
+                    for (info in manager.pinnedShortcuts) {
+                        val id = info.intent?.getIntExtra(Const.INTENT_WEBAPPID, -1) ?: -1
+                        if (id in idSet || info.id in stableIds) {
+                            toDisable.add(info.id)
+                        }
+                    }
+                    if (toDisable.isNotEmpty()) {
+                        manager.disableShortcuts(
+                            toDisable,
+                            appContext.getString(R.string.webapp_already_deleted),
+                        )
                     }
                 }
-                if (toDisable.isNotEmpty()) {
-                    manager.disableShortcuts(
-                        toDisable,
-                        appContext.getString(R.string.webapp_already_deleted),
-                    )
+            }
+        }
+    }
+
+    @JvmStatic
+    fun enableShortcuts(
+        webAppIds: List<Int>,
+        context: Context,
+    ) {
+        enableShortcutsJob(webAppIds, context)
+    }
+
+    internal fun enableShortcutsJob(
+        webAppIds: List<Int>,
+        context: Context,
+    ): Job? {
+        if (webAppIds.isEmpty()) return null
+        val appContext = context.applicationContext ?: context
+        val manager = appContext.getSystemService(ShortcutManager::class.java) ?: return null
+        val idSet = webAppIds.toSet()
+        val stableIds = idSet.map { "webapp_$it" }.toSet()
+        return ioScope.launch {
+            shortcutUpdateMutex.withLock {
+                runCatching {
+                    val toEnable = mutableListOf<String>()
+                    for (info in manager.pinnedShortcuts) {
+                        if (info.isEnabled) continue
+                        val id = info.intent?.getIntExtra(Const.INTENT_WEBAPPID, -1) ?: -1
+                        if (id in idSet || info.id in stableIds) {
+                            toEnable.add(info.id)
+                        }
+                    }
+                    if (toEnable.isNotEmpty()) {
+                        manager.enableShortcuts(toEnable)
+                    }
                 }
             }
         }
