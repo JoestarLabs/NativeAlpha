@@ -246,7 +246,8 @@ public class WebViewActivity extends AppCompatActivity
 			}
 			if (SandboxManager.getInstance().isCurrentProcessUsedByAnotherApp(webapp)) {
 				int currentSlot = WebViewLauncher.getSandboxSlotForClass(this.getClass());
-				if (WebViewLauncher.startWebViewExcludingSlot(webapp, currentSlot, this)) {
+				if (WebViewLauncher.startWebViewExcludingSlot(webapp, currentSlot, this)
+						|| WebViewLauncher.startWebViewEvictingExcludingSlot(webapp, currentSlot, this)) {
 					ShortcutIconUtils.syncPinnedShortcutIntents(this, DataManager.getInstance().getActiveWebsites());
 					finishAndRemoveTask();
 					return;
@@ -319,7 +320,8 @@ public class WebViewActivity extends AppCompatActivity
 			}
 			if (SandboxManager.getInstance().isCurrentProcessUsedByAnotherApp(webapp)) {
 				int currentSlot = WebViewLauncher.getSandboxSlotForClass(this.getClass());
-				if (WebViewLauncher.startWebViewExcludingSlot(webapp, currentSlot, this)) {
+				if (WebViewLauncher.startWebViewExcludingSlot(webapp, currentSlot, this)
+						|| WebViewLauncher.startWebViewEvictingExcludingSlot(webapp, currentSlot, this)) {
 					finishAndRemoveTask();
 					return;
 				}
@@ -813,7 +815,8 @@ public class WebViewActivity extends AppCompatActivity
 				int currentSlot = WebViewLauncher.getSandboxSlotForClass(this.getClass());
 				boolean launched;
 				if (new_webapp.isUseContainer() && currentSlot != Const.NO_CONTAINER) {
-					launched = WebViewLauncher.startWebViewExcludingSlot(new_webapp, currentSlot, this);
+					launched = WebViewLauncher.startWebViewExcludingSlot(new_webapp, currentSlot, this)
+							|| WebViewLauncher.startWebViewEvictingExcludingSlot(new_webapp, currentSlot, this);
 					if (!launched) {
 						SandboxManager.getInstance().unregisterCurrentProcessWebApp();
 						SandboxManager.getInstance().unregisterWebAppFromSandbox(new_webapp.getContainerId());
