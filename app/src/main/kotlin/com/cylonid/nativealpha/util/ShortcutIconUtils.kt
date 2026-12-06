@@ -36,6 +36,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.min
 
@@ -66,6 +67,8 @@ object ShortcutIconUtils {
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val shortcutUpdateMutex = Mutex()
     private val shortcutSyncGeneration = AtomicLong(0L)
+    private val shortcutStateSeq = AtomicLong(0L)
+    private val latestShortcutGeneration = ConcurrentHashMap<Int, Long>()
     private const val MAX_ICON_BYTES = 5 * 1024 * 1024
 
     private val _iconUpdates = MutableSharedFlow<Int>(extraBufferCapacity = 64)
@@ -270,26 +273,54 @@ object ShortcutIconUtils {
         memoryCache.evictAll()
     }
 
+    /**
+     * Returns true when [info] belongs to [webappId].
+     *
+     * Prefers the intent's [Const.INTENT_WEBAPPID] extra when present so a legacy title-based
+     * shortcut whose title happens to equal `webapp_<ID>` is never mistaken for another app.
+     */
+    internal fun matchesShortcutForWebApp(
+        info: ShortcutInfo,
+        webappId: Int,
+    ): Boolean {
+        val intentWebAppId = info.intent?.getIntExtra(Const.INTENT_WEBAPPID, -1) ?: -1
+        if (intentWebAppId != -1) {
+            return intentWebAppId == webappId
+        }
+        return info.id == "webapp_$webappId"
+    }
+
     @JvmStatic
     fun deleteShortcuts(
         removableWebAppIds: List<Int>,
         context: Context,
     ) {
-        if (removableWebAppIds.isEmpty()) return
+        deleteShortcutsJob(removableWebAppIds, context)
+    }
+
+    internal fun deleteShortcutsJob(
+        removableWebAppIds: List<Int>,
+        context: Context,
+    ): Job? {
+        if (removableWebAppIds.isEmpty()) return null
         val appContext = context.applicationContext ?: context
         for (id in removableWebAppIds) {
             deleteIcon(appContext, id)
         }
-        val manager = appContext.getSystemService(ShortcutManager::class.java) ?: return
+        val manager = appContext.getSystemService(ShortcutManager::class.java) ?: return null
+        val requestGen = shortcutStateSeq.incrementAndGet()
         val idSet = removableWebAppIds.toSet()
-        val stableIds = idSet.map { "webapp_$it" }.toSet()
-        ioScope.launch {
+        for (id in idSet) {
+            latestShortcutGeneration[id] = requestGen
+        }
+        return ioScope.launch {
             shortcutUpdateMutex.withLock {
                 runCatching {
+                    val activeIds = idSet.filter { latestShortcutGeneration[it] == requestGen }
+                    if (activeIds.isEmpty()) return@withLock
                     val toDisable = mutableListOf<String>()
                     for (info in manager.pinnedShortcuts) {
-                        val id = info.intent?.getIntExtra(Const.INTENT_WEBAPPID, -1) ?: -1
-                        if (id in idSet || info.id in stableIds) {
+                        if (activeIds.any { matchesShortcutForWebApp(info, it) }) {
                             toDisable.add(info.id)
                         }
                     }
@@ -319,16 +350,20 @@ object ShortcutIconUtils {
         if (webAppIds.isEmpty()) return null
         val appContext = context.applicationContext ?: context
         val manager = appContext.getSystemService(ShortcutManager::class.java) ?: return null
+        val requestGen = shortcutStateSeq.incrementAndGet()
         val idSet = webAppIds.toSet()
-        val stableIds = idSet.map { "webapp_$it" }.toSet()
+        for (id in idSet) {
+            latestShortcutGeneration[id] = requestGen
+        }
         return ioScope.launch {
             shortcutUpdateMutex.withLock {
                 runCatching {
+                    val activeIds = idSet.filter { latestShortcutGeneration[it] == requestGen }
+                    if (activeIds.isEmpty()) return@withLock
                     val toEnable = mutableListOf<String>()
                     for (info in manager.pinnedShortcuts) {
                         if (info.isEnabled) continue
-                        val id = info.intent?.getIntExtra(Const.INTENT_WEBAPPID, -1) ?: -1
-                        if (id in idSet || info.id in stableIds) {
+                        if (activeIds.any { matchesShortcutForWebApp(info, it) }) {
                             toEnable.add(info.id)
                         }
                     }
