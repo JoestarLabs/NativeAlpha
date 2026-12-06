@@ -18,8 +18,9 @@ class SandboxManagerTest {
     fun setUp() {
         sandboxManager = SandboxManager.getInstance()
         sandboxManager.nextContainer = 0
+        sandboxManager.unregisterCurrentProcessWebApp()
         DataManager.getInstance().websites.clear()
-        for (i in 0 until 8) {
+        for (i in 0 until SandboxManager.NUM_OF_SANDBOXES) {
             sandboxManager.unregisterWebAppFromSandbox(i)
         }
     }
@@ -51,9 +52,36 @@ class SandboxManagerTest {
     }
 
     @Test
-    fun testContainerIdAllocationCyclesAcrossAllEightSlots() {
-        val allocated = (0 until 10).map { sandboxManager.calculateNextFreeContainerId() }
-        assertEquals(listOf(0, 1, 2, 3, 4, 5, 6, 7, 0, 1), allocated)
+    fun testCurrentProcessOwnershipDetectsOtherAppAndAllowsSameApp() {
+        val linkedin =
+            WebApp("https://linkedin.example", 3, 0).apply {
+                isUseContainer = true
+                containerId = 2
+            }
+        val ifixit =
+            WebApp("https://ifixit.example", 9, 1).apply {
+                isUseContainer = true
+                containerId = 5
+            }
+
+        assertFalse(sandboxManager.isCurrentProcessInitializedFor(linkedin))
+        assertFalse(sandboxManager.isCurrentProcessUsedByAnotherApp(linkedin))
+
+        sandboxManager.registerCurrentProcessWebApp(linkedin)
+
+        assertTrue(sandboxManager.isCurrentProcessInitializedFor(linkedin))
+        assertFalse(sandboxManager.isCurrentProcessUsedByAnotherApp(linkedin))
+        assertFalse(sandboxManager.isCurrentProcessInitializedFor(ifixit))
+        assertTrue(sandboxManager.isCurrentProcessUsedByAnotherApp(ifixit))
+
+        sandboxManager.unregisterCurrentProcessWebApp()
+        assertFalse(sandboxManager.isCurrentProcessUsedByAnotherApp(ifixit))
+    }
+
+    @Test
+    fun testContainerIdAllocationCyclesAcrossAllSixteenSlots() {
+        val allocated = (0 until 18).map { sandboxManager.calculateNextFreeContainerId() }
+        assertEquals((0 until 16).toList() + listOf(0, 1), allocated)
     }
 
     @Test
@@ -124,5 +152,26 @@ class SandboxManagerTest {
 
         assertEquals(0, dm.websites[0].containerId)
         assertEquals(1, dm.websites[1].containerId)
+    }
+
+    @Test
+    fun testDeduplicatePreservesContainerIdsWhenLegacyEightSlotsAreFull() {
+        val websites =
+            (0 until 8)
+                .map { i ->
+                    WebApp("https://app$i.example", i, i).apply {
+                        isUseContainer = true
+                        containerId = i
+                    }
+                }.toMutableList()
+        val ninth =
+            WebApp("https://ifixit.example", 9, 8).apply {
+                isUseContainer = true
+                containerId = 2
+            }
+        websites.add(ninth)
+
+        assertFalse(sandboxManager.deduplicateAssignedContainers(websites))
+        assertEquals(2, ninth.containerId)
     }
 }
