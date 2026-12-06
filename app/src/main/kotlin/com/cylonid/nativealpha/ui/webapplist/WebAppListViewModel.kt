@@ -156,8 +156,11 @@ class WebAppListViewModel(
         }
         dataManager.saveWebAppData()
 
-        if (context != null && cachedIcon != null) {
-            ShortcutIconUtils.saveIcon(context, webApp.ID, cachedIcon)
+        if (context != null) {
+            if (cachedIcon != null) {
+                ShortcutIconUtils.saveIcon(context, webApp.ID, cachedIcon)
+            }
+            ShortcutIconUtils.enableShortcuts(listOf(webApp.ID), context)
         }
 
         loadWebApps()

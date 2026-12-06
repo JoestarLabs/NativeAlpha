@@ -777,6 +777,15 @@ public class WebViewActivity extends AppCompatActivity
 		setIntent(intent);
 	}
 
+	private void hideProtectedViewIfNeeded() {
+		if (webapp != null && webapp.isBiometricProtection() && !isBiometricAuthenticated) {
+			View fullActivityView = findViewById(R.id.webviewActivity);
+			if (fullActivityView != null) {
+				fullActivityView.setVisibility(View.GONE);
+			}
+		}
+	}
+
 	@Override
 	protected void onResume() {
 		super.onResume();
@@ -793,26 +802,33 @@ public class WebViewActivity extends AppCompatActivity
 			if (new_webapp == null) {
 				if (wv == null) {
 					finishAndRemoveTask();
+					return;
 				}
-				return;
-			}
-			int currentSlot = WebViewLauncher.getSandboxSlotForClass(this.getClass());
-			boolean launched;
-			if (new_webapp.isUseContainer() && currentSlot != Const.NO_CONTAINER) {
-				launched = WebViewLauncher.startWebViewExcludingSlot(new_webapp, currentSlot, this);
-				if (!launched) {
-					SandboxManager.getInstance().unregisterCurrentProcessWebApp();
-					SandboxManager.getInstance().unregisterWebAppFromSandbox(new_webapp.getContainerId());
-					launched = WebViewLauncher.startWebViewInNewProcess(new_webapp, this);
-				}
+				// Fall through to resume the retained WebView behind the biometric gate.
 			} else {
-				WebViewLauncher.startWebView(new_webapp, this);
-				launched = true;
+				int currentSlot = WebViewLauncher.getSandboxSlotForClass(this.getClass());
+				boolean launched;
+				if (new_webapp.isUseContainer() && currentSlot != Const.NO_CONTAINER) {
+					launched = WebViewLauncher.startWebViewExcludingSlot(new_webapp, currentSlot, this);
+					if (!launched) {
+						SandboxManager.getInstance().unregisterCurrentProcessWebApp();
+						SandboxManager.getInstance().unregisterWebAppFromSandbox(new_webapp.getContainerId());
+						launched = WebViewLauncher.startWebViewInNewProcess(new_webapp, this);
+					}
+				} else {
+					launched = WebViewLauncher.tryStartWebView(new_webapp, this);
+				}
+				if (launched) {
+					hideProtectedViewIfNeeded();
+					return;
+				}
+				if (wv == null) {
+					finishAndRemoveTask();
+					return;
+				}
+				// Launch failed while retaining the current WebView: fall through to resume +
+				// biometric gate.
 			}
-			if (!launched && wv == null) {
-				finishAndRemoveTask();
-			}
-			return;
 		}
 
 		if (wv == null || webapp == null) {
@@ -830,9 +846,13 @@ public class WebViewActivity extends AppCompatActivity
 
 		if (webapp.isBiometricProtection() && !isBiometricAuthenticated) {
 			View fullActivityView = findViewById(R.id.webviewActivity);
-			fullActivityView.setVisibility(View.GONE);
+			if (fullActivityView != null) {
+				fullActivityView.setVisibility(View.GONE);
+			}
 			promptForBiometricUnlock(() -> {
-				fullActivityView.setVisibility(View.VISIBLE);
+				if (fullActivityView != null) {
+					fullActivityView.setVisibility(View.VISIBLE);
+				}
 				startAutoreloadIfEnabled();
 			});
 		} else {
@@ -857,6 +877,7 @@ public class WebViewActivity extends AppCompatActivity
 		super.onStop();
 		if (!isBiometricPromptShowing) {
 			isBiometricAuthenticated = false;
+			hideProtectedViewIfNeeded();
 		}
 	}
 

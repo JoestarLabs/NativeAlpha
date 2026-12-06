@@ -1,6 +1,7 @@
 package com.cylonid.nativealpha
 
 import android.app.Activity
+import android.content.Context
 import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
 import android.net.Uri
@@ -125,6 +126,47 @@ class ShortcutDialogFragment : DialogFragment() {
                         }
                 }
             }
+
+        /**
+         * Attempts to pin [pinShortcutInfo] for [webappId].
+         *
+         * Returns `true` if a new pin request was dispatched, or `false` if an existing pinned
+         * shortcut already covers this webapp (re-enabling and updating a disabled same-ID entry
+         * first so `requestPinShortcut` never throws `IllegalArgumentException`).
+         */
+        internal fun pinOrEnableShortcut(
+            context: Context,
+            scManager: ShortcutManager?,
+            pinShortcutInfo: ShortcutInfoCompat,
+            webappId: Int,
+            requestPin: (Context, ShortcutInfoCompat) -> Boolean = { ctx, info ->
+                ShortcutManagerCompat.requestPinShortcut(ctx, info, null)
+            },
+            updateShortcut: (Context, ShortcutInfoCompat) -> Boolean = { ctx, info ->
+                ShortcutManagerCompat.updateShortcuts(ctx, listOf(info))
+            },
+        ): Boolean {
+            val newScId = pinShortcutInfo.id
+            val pinnedShortcuts = scManager?.pinnedShortcuts ?: return false
+            if (pinnedShortcuts.any { !it.isEnabled && it.id == newScId }) {
+                scManager.enableShortcuts(listOf(newScId))
+                updateShortcut(context, pinShortcutInfo)
+                return false
+            }
+            val alreadyPinned =
+                pinnedShortcuts.any { info ->
+                    info.isEnabled &&
+                        (
+                            info.id == newScId ||
+                                info.intent?.getIntExtra(Const.INTENT_WEBAPPID, -1) == webappId
+                        )
+                }
+            if (alreadyPinned) {
+                return false
+            }
+            requestPin(context, pinShortcutInfo)
+            return true
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -414,11 +456,15 @@ class ShortcutDialogFragment : DialogFragment() {
                     .setLongLabel(finalTitle)
                     .setIntent(intent)
                     .build()
-            val newScId = pinShortcutInfo.id
             val scManager = App.getAppContext().getSystemService(ShortcutManager::class.java)
-            if (scManager?.pinnedShortcuts?.none { it.isEnabled && it.id == newScId } == true) {
-                ShortcutManagerCompat.requestPinShortcut(currentActivity, pinShortcutInfo, null)
-            } else {
+            val pinned =
+                pinOrEnableShortcut(
+                    context = currentActivity,
+                    scManager = scManager,
+                    pinShortcutInfo = pinShortcutInfo,
+                    webappId = currentWebapp.ID,
+                )
+            if (!pinned) {
                 NotificationUtils.showToast(currentActivity, getString(R.string.shortcut_already_exists))
             }
         }
