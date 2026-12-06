@@ -569,4 +569,64 @@ class WebViewActivityLifecycleAndUaTest {
         assertEquals(1, started!!.getIntExtra(Const.INTENT_WEBAPPID, -1))
         controller.destroy()
     }
+
+    @Test
+    fun testSaturatedBusySandboxEvictsLruSlotInsteadOfKillingCallerProcess() {
+        val dm = DataManager.getInstance()
+        val linkedin =
+            WebApp("https://linkedin.com", 1, 1).apply {
+                title = "LinkedIn"
+                isOverrideGlobalSettings = true
+                isUseContainer = true
+                containerId = 2
+            }
+        val ifixit =
+            WebApp("https://ifixit.com", 2, 2).apply {
+                title = "iFixit"
+                isOverrideGlobalSettings = true
+                isUseContainer = true
+                containerId = 2
+            }
+        dm.websites.addAll(listOf(linkedin, ifixit))
+        dm.saveWebAppData()
+
+        val am = context.getSystemService(ActivityManager::class.java)!!
+        val shadowAm = Shadows.shadowOf(am)
+        val liveTasks =
+            (0 until 16).map { slot ->
+                val occupant =
+                    WebApp("https://app$slot.example", 100 + slot, slot).apply {
+                        isUseContainer = true
+                        containerId = slot
+                    }
+                val task = Shadow.newInstanceOf(ActivityManager.AppTask::class.java)
+                val shadowTask = Shadow.extract<ShadowLauncherTestAppTask>(task)
+                shadowTask.taskInfoValue =
+                    ActivityManager.RecentTaskInfo().apply {
+                        taskId = 1200 + slot
+                        numActivities = 1
+                        baseIntent = WebViewLauncher.createWebViewIntentForSlot(occupant, slot, context)!!
+                    }
+                task
+            }
+        shadowAm.setAppTasks(liveTasks)
+
+        SandboxManager.getInstance().registerCurrentProcessWebApp(linkedin)
+
+        val collidingIntent =
+            Intent(context, WebSandboxActivity2::class.java).apply {
+                putExtra(Const.INTENT_WEBAPPID, 2)
+            }
+        val controller = Robolectric.buildActivity(WebSandboxActivity2::class.java, collidingIntent).create()
+        val activity = controller.get()
+
+        assertTrue(activity.isFinishing)
+        assertNull(activity.webView)
+        val relocated = Shadows.shadowOf(activity).nextStartedActivity
+        assertNotNull(relocated)
+        assertEquals(WebSandboxActivity15::class.java.name, relocated!!.component?.className)
+        assertEquals(2, relocated.getIntExtra(Const.INTENT_WEBAPPID, -1))
+        assertTrue(SandboxManager.getInstance().isCurrentProcessInitializedFor(linkedin))
+        controller.destroy()
+    }
 }

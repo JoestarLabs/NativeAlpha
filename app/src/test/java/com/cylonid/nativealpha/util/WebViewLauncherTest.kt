@@ -535,4 +535,168 @@ class WebViewLauncherTest {
         assertTrue(ShadowLauncherTestProcess.killedPids.isEmpty())
         controller.destroy()
     }
+
+    @Test
+    fun testExcludingSlotDoesNotStealActivePendingClaimWhenOtherSlotsAreLive() {
+        val am = context.getSystemService(ActivityManager::class.java)!!
+        val shadowAm = Shadows.shadowOf(am)
+        val liveTasks =
+            (0 until 15).map { slot ->
+                val otherApp =
+                    WebApp("https://app$slot.example", 100 + slot, slot).apply {
+                        isUseContainer = true
+                        containerId = slot
+                    }
+                val task = Shadow.newInstanceOf(ActivityManager.AppTask::class.java)
+                val shadowTask = Shadow.extract<ShadowLauncherTestAppTask>(task)
+                shadowTask.taskInfoValue =
+                    ActivityManager.RecentTaskInfo().apply {
+                        taskId = 700 + slot
+                        numActivities = 1
+                        baseIntent = WebViewLauncher.createWebViewIntentForSlot(otherApp, slot, context)!!
+                    }
+                task
+            }
+        shadowAm.setAppTasks(liveTasks)
+        shadowAm.setProcesses(emptyList())
+
+        // Slot 15 has an active pending claim from another process (no task or process visible yet).
+        WebViewLauncher.recordPendingSandboxSlot(context, 15, 250)
+        WebViewLauncher.clearSlotCache(clearPersisted = false)
+
+        val candidate =
+            WebApp("https://candidate.example", 251, 16).apply {
+                isUseContainer = true
+                containerId = 2
+            }
+        assertFalse(WebViewLauncher.startWebViewExcludingSlot(candidate, 2, context))
+        assertNull(Shadows.shadowOf(context as android.app.Application).nextStartedActivity)
+    }
+
+    @Test
+    fun testTaskDiscoveryDoesNotOverwritePendingHandoffWithPreviousOccupant() {
+        val oldApp =
+            WebApp("https://old.example", 100, 0).apply {
+                isUseContainer = true
+                containerId = 5
+            }
+        val otherLaunch =
+            WebApp("https://other.example", 300, 1).apply {
+                isUseContainer = true
+                containerId = 1
+            }
+
+        // Slot 5 has an accepted pending handoff to webapp 200 while oldApp's live task is still visible.
+        WebViewLauncher.recordPendingSandboxSlot(context, 5, 200)
+        WebViewLauncher.clearSlotCache(clearPersisted = false)
+
+        val am = context.getSystemService(ActivityManager::class.java)!!
+        val shadowAm = Shadows.shadowOf(am)
+        val oldTask = Shadow.newInstanceOf(ActivityManager.AppTask::class.java)
+        val shadowOldTask = Shadow.extract<ShadowLauncherTestAppTask>(oldTask)
+        shadowOldTask.taskInfoValue =
+            ActivityManager.RecentTaskInfo().apply {
+                taskId = 801
+                numActivities = 1
+                baseIntent = WebViewLauncher.createWebViewIntentForSlot(oldApp, 5, context)!!
+            }
+        shadowAm.setAppTasks(listOf(oldTask))
+        shadowAm.setProcesses(emptyList())
+
+        WebViewLauncher.startWebView(otherLaunch, context)
+
+        assertEquals(5, WebViewLauncher.getLastSandboxSlot(200))
+        assertEquals(Const.NO_CONTAINER, WebViewLauncher.getLastSandboxSlot(100))
+    }
+
+    @Test
+    fun testMoveExistingLiveTaskToFrontRemovesEarlierEmptyMatchingTask() {
+        val app =
+            WebApp("https://gemini.google.com", 3, 0).apply {
+                isUseContainer = true
+                containerId = 1
+            }
+        val am = context.getSystemService(ActivityManager::class.java)!!
+        val shadowAm = Shadows.shadowOf(am)
+
+        val emptySameModeTask = Shadow.newInstanceOf(ActivityManager.AppTask::class.java)
+        val shadowEmptyTask = Shadow.extract<ShadowLauncherTestAppTask>(emptySameModeTask)
+        shadowEmptyTask.taskInfoValue =
+            ActivityManager.RecentTaskInfo().apply {
+                taskId = 901
+                numActivities = 0
+                baseIntent = WebViewLauncher.createWebViewIntentForSlot(app, 1, context)!!
+            }
+
+        val liveTask = Shadow.newInstanceOf(ActivityManager.AppTask::class.java)
+        val shadowLiveTask = Shadow.extract<ShadowLauncherTestAppTask>(liveTask)
+        shadowLiveTask.taskInfoValue =
+            ActivityManager.RecentTaskInfo().apply {
+                taskId = 902
+                numActivities = 1
+                baseIntent = WebViewLauncher.createWebViewIntentForSlot(app, 8, context)!!
+            }
+
+        // Empty same-mode task appears BEFORE the live task in appTasks.
+        shadowAm.setAppTasks(listOf(emptySameModeTask, liveTask))
+
+        WebViewLauncher.startWebView(app, context)
+
+        assertTrue(shadowLiveTask.movedToFront)
+        assertFalse(shadowLiveTask.finishedAndRemoved)
+        assertTrue(shadowEmptyTask.finishedAndRemoved)
+    }
+
+    @Test
+    fun testSandboxLaunchFailsWhenSharedSlotStorageCannotBeLocked() {
+        val app =
+            WebApp("https://example.com", 4, 0).apply {
+                isUseContainer = true
+                containerId = 2
+            }
+        val unbackedContext =
+            object : android.content.ContextWrapper(context) {
+                override fun getNoBackupFilesDir(): java.io.File? = null
+
+                override fun getFilesDir(): java.io.File? = null
+            }
+
+        assertFalse(WebViewLauncher.tryStartWebView(app, unbackedContext))
+        assertNull(Shadows.shadowOf(context as android.app.Application).nextStartedActivity)
+    }
+
+    @Test
+    fun testStartWebViewEvictingExcludingSlotEvictsLruInsteadOfExcludedSlot() {
+        val am = context.getSystemService(ActivityManager::class.java)!!
+        val shadowAm = Shadows.shadowOf(am)
+        val tasks =
+            (0 until 16).map { slot ->
+                val otherApp =
+                    WebApp("https://app$slot.example", 100 + slot, slot).apply {
+                        isUseContainer = true
+                        containerId = slot
+                    }
+                val task = Shadow.newInstanceOf(ActivityManager.AppTask::class.java)
+                val shadowTask = Shadow.extract<ShadowLauncherTestAppTask>(task)
+                shadowTask.taskInfoValue =
+                    ActivityManager.RecentTaskInfo().apply {
+                        taskId = 1000 + slot
+                        numActivities = 1
+                        baseIntent = WebViewLauncher.createWebViewIntentForSlot(otherApp, slot, context)!!
+                    }
+                task
+            }
+        shadowAm.setAppTasks(tasks)
+
+        val seventeenth =
+            WebApp("https://extra.example", 200, 16).apply {
+                isUseContainer = true
+                containerId = 2
+            }
+        assertTrue(WebViewLauncher.startWebViewEvictingExcludingSlot(seventeenth, 2, context))
+        val started = Shadows.shadowOf(context as android.app.Application).nextStartedActivity
+        assertNotNull(started)
+        assertEquals(WebSandboxActivity15::class.java.name, started!!.component?.className)
+        assertEquals(15, WebViewLauncher.getLastSandboxSlot(200))
+    }
 }
