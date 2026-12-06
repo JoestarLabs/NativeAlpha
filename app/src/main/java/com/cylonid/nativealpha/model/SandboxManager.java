@@ -8,9 +8,12 @@ import java.util.stream.IntStream;
 public class SandboxManager {
 
 	private static SandboxManager instance = null;
-	private static final int NUM_OF_SANDBOXES = 8;
+	public static final int NUM_OF_SANDBOXES = 16;
+	private static final int LEGACY_NUM_OF_SANDBOXES = 8;
 	private final Sandbox[] sandboxes = new Sandbox[NUM_OF_SANDBOXES];
 	private int next_container;
+	private int currentProcessWebAppId = -1;
+	private String currentProcessDataDirSuffix = null;
 
 	private SandboxManager() {
 		next_container = 0;
@@ -22,6 +25,11 @@ public class SandboxManager {
 			instance = new SandboxManager();
 		}
 		return instance;
+	}
+
+	@NonNull
+	public static String getDataDirectorySuffix(@NonNull WebApp webapp) {
+		return webapp.getContainerId() + webapp.getAlphanumericBaseUrl() + "_" + webapp.getID();
 	}
 
 	public int calculateNextFreeContainerId() {
@@ -50,14 +58,19 @@ public class SandboxManager {
 		if (websites == null || websites.isEmpty()) {
 			return false;
 		}
-		boolean[] used = new boolean[NUM_OF_SANDBOXES];
+		// Keep legacy deduplication bounded to the original 0..7 range so existing
+		// users with >8 sandboxed PWAs do not have containerId mutated on upgrade
+		// (which would change their WebView data directory suffix and drop cookies).
+		// Runtime slot collisions across all 16 sandboxes are handled dynamically by
+		// WebViewLauncher.
+		boolean[] used = new boolean[LEGACY_NUM_OF_SANDBOXES];
 		java.util.List<WebApp> duplicates = new java.util.ArrayList<>();
 		for (WebApp w : websites) {
 			if (w == null || !w.isActiveEntry() || !w.isUseContainer()) {
 				continue;
 			}
 			int id = w.getContainerId();
-			if (!isValidSandboxId(id)) {
+			if (id < 0 || id >= LEGACY_NUM_OF_SANDBOXES) {
 				continue;
 			}
 			if (used[id]) {
@@ -68,7 +81,7 @@ public class SandboxManager {
 		}
 		boolean changed = false;
 		for (WebApp dup : duplicates) {
-			for (int candidate = 0; candidate < NUM_OF_SANDBOXES; candidate++) {
+			for (int candidate = 0; candidate < LEGACY_NUM_OF_SANDBOXES; candidate++) {
 				if (!used[candidate]) {
 					dup.setContainerId(candidate);
 					used[candidate] = true;
@@ -82,6 +95,30 @@ public class SandboxManager {
 
 	public static boolean isValidSandboxId(int sandboxId) {
 		return sandboxId >= 0 && sandboxId < NUM_OF_SANDBOXES;
+	}
+
+	public synchronized boolean isCurrentProcessInitializedFor(@NonNull WebApp webapp) {
+		return currentProcessDataDirSuffix != null && currentProcessWebAppId == webapp.getID()
+				&& currentProcessDataDirSuffix.equals(getDataDirectorySuffix(webapp));
+	}
+
+	public synchronized boolean isCurrentProcessUsedByAnotherApp(@NonNull WebApp webapp) {
+		if (currentProcessDataDirSuffix == null) {
+			return false;
+		}
+		return currentProcessWebAppId != webapp.getID()
+				|| !currentProcessDataDirSuffix.equals(getDataDirectorySuffix(webapp));
+	}
+
+	public synchronized void registerCurrentProcessWebApp(@NonNull WebApp webapp) {
+		currentProcessWebAppId = webapp.getID();
+		currentProcessDataDirSuffix = getDataDirectorySuffix(webapp);
+		registerWebAppToSandbox(webapp);
+	}
+
+	public synchronized void unregisterCurrentProcessWebApp() {
+		currentProcessWebAppId = -1;
+		currentProcessDataDirSuffix = null;
 	}
 
 	public void registerWebAppToSandbox(WebApp webapp) {

@@ -42,6 +42,14 @@
         </activity>
 
         <activity
+            android:name=".ShortcutLauncherActivity"
+            android:theme="@style/AppTheme.Trampoline"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:exported="false" />
+
+        <activity
             android:name=".WebViewActivity"
             android:parentActivityName=".MainActivity"
             android:windowSoftInputMode="adjustResize"
@@ -182,6 +190,102 @@
             android:name=".__WebViewActivity_7"
             android:targetActivity=".WebSandboxActivity7"
             android:exported="true" />
+        <activity
+            android:name=".WebSandboxActivity8"
+            android:parentActivityName=".MainActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:icon="@mipmap/native_alpha"
+            android:roundIcon="@mipmap/native_alpha"
+            android:theme="@style/AppTheme.WebView"
+            android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
+            android:launchMode="singleTop"
+            android:process=":web_sandbox_8"
+            android:taskAffinity="${applicationId}.sandbox_8"
+            android:documentLaunchMode="intoExisting" />
+        <activity
+            android:name=".WebSandboxActivity9"
+            android:parentActivityName=".MainActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:icon="@mipmap/native_alpha"
+            android:roundIcon="@mipmap/native_alpha"
+            android:theme="@style/AppTheme.WebView"
+            android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
+            android:launchMode="singleTop"
+            android:process=":web_sandbox_9"
+            android:taskAffinity="${applicationId}.sandbox_9"
+            android:documentLaunchMode="intoExisting" />
+        <activity
+            android:name=".WebSandboxActivity10"
+            android:parentActivityName=".MainActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:icon="@mipmap/native_alpha"
+            android:roundIcon="@mipmap/native_alpha"
+            android:theme="@style/AppTheme.WebView"
+            android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
+            android:launchMode="singleTop"
+            android:process=":web_sandbox_10"
+            android:taskAffinity="${applicationId}.sandbox_10"
+            android:documentLaunchMode="intoExisting" />
+        <activity
+            android:name=".WebSandboxActivity11"
+            android:parentActivityName=".MainActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:icon="@mipmap/native_alpha"
+            android:roundIcon="@mipmap/native_alpha"
+            android:theme="@style/AppTheme.WebView"
+            android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
+            android:launchMode="singleTop"
+            android:process=":web_sandbox_11"
+            android:taskAffinity="${applicationId}.sandbox_11"
+            android:documentLaunchMode="intoExisting" />
+        <activity
+            android:name=".WebSandboxActivity12"
+            android:parentActivityName=".MainActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:icon="@mipmap/native_alpha"
+            android:roundIcon="@mipmap/native_alpha"
+            android:theme="@style/AppTheme.WebView"
+            android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
+            android:launchMode="singleTop"
+            android:process=":web_sandbox_12"
+            android:taskAffinity="${applicationId}.sandbox_12"
+            android:documentLaunchMode="intoExisting" />
+        <activity
+            android:name=".WebSandboxActivity13"
+            android:parentActivityName=".MainActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:icon="@mipmap/native_alpha"
+            android:roundIcon="@mipmap/native_alpha"
+            android:theme="@style/AppTheme.WebView"
+            android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
+            android:launchMode="singleTop"
+            android:process=":web_sandbox_13"
+            android:taskAffinity="${applicationId}.sandbox_13"
+            android:documentLaunchMode="intoExisting" />
+        <activity
+            android:name=".WebSandboxActivity14"
+            android:parentActivityName=".MainActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:icon="@mipmap/native_alpha"
+            android:roundIcon="@mipmap/native_alpha"
+            android:theme="@style/AppTheme.WebView"
+            android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
+            android:launchMode="singleTop"
+            android:process=":web_sandbox_14"
+            android:taskAffinity="${applicationId}.sandbox_14"
+            android:documentLaunchMode="intoExisting" />
+        <activity
+            android:name=".WebSandboxActivity15"
+            android:parentActivityName=".MainActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:icon="@mipmap/native_alpha"
+            android:roundIcon="@mipmap/native_alpha"
+            android:theme="@style/AppTheme.WebView"
+            android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
+            android:launchMode="singleTop"
+            android:process=":web_sandbox_15"
+            android:taskAffinity="${applicationId}.sandbox_15"
+            android:documentLaunchMode="intoExisting" />
         <activity
             android:name="com.cylonid.nativealpha.SettingsActivity"
             android:parentActivityName=".MainActivity"
