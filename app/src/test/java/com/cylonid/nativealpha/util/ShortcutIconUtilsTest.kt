@@ -15,12 +15,13 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [34], shadows = [ShadowToggleableShortcutManager::class, ShadowToggleableShortcutInfo::class])
 class ShortcutIconUtilsTest {
     private lateinit var context: Context
 
     @Before
     fun setup() {
+        ShadowToggleableShortcutManager.reset()
         context = ApplicationProvider.getApplicationContext()
     }
 
@@ -264,5 +265,42 @@ class ShortcutIconUtilsTest {
         val updated = scManager.pinnedShortcuts.first { it.id == "amazon-8" }
         val expectedLatest = WebViewLauncher.createShortcutIntent(latestApp, context)!!
         assertTrue(ShortcutIconUtils.intentsMatchForLaunch(updated.intent, expectedLatest))
+    }
+
+    @Test
+    fun testEnableShortcutsReEnablesDisabledStableAndLegacyShortcuts() {
+        val scManager = context.getSystemService(android.content.pm.ShortcutManager::class.java)!!
+        val intent =
+            android.content.Intent(context, com.cylonid.nativealpha.ShortcutLauncherActivity::class.java).apply {
+                action = android.content.Intent.ACTION_VIEW
+                putExtra(Const.INTENT_WEBAPPID, 15)
+            }
+        scManager.requestPinShortcut(
+            android.content.pm.ShortcutInfo
+                .Builder(context, "webapp_15")
+                .setShortLabel("Stable")
+                .setIntent(intent)
+                .build(),
+            null,
+        )
+        scManager.requestPinShortcut(
+            android.content.pm.ShortcutInfo
+                .Builder(context, "LegacyTitle")
+                .setShortLabel("Legacy")
+                .setIntent(intent)
+                .build(),
+            null,
+        )
+        scManager.disableShortcuts(listOf("webapp_15", "LegacyTitle"))
+        assertTrue(scManager.pinnedShortcuts.filter { it.id == "webapp_15" || it.id == "LegacyTitle" }.none { it.isEnabled })
+
+        kotlinx.coroutines.runBlocking {
+            ShortcutIconUtils.enableShortcutsJob(listOf(15), context)?.join()
+        }
+
+        val stable = scManager.pinnedShortcuts.first { it.id == "webapp_15" }
+        val legacy = scManager.pinnedShortcuts.first { it.id == "LegacyTitle" }
+        assertTrue(stable.isEnabled)
+        assertTrue(legacy.isEnabled)
     }
 }

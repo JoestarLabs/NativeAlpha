@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.os.Process
 import androidx.test.core.app.ApplicationProvider
 import com.cylonid.nativealpha.MainActivity
 import com.cylonid.nativealpha.ShortcutLauncherActivity
@@ -12,6 +13,7 @@ import com.cylonid.nativealpha.WebSandboxActivity0
 import com.cylonid.nativealpha.WebSandboxActivity15
 import com.cylonid.nativealpha.WebSandboxActivity2
 import com.cylonid.nativealpha.WebSandboxActivity7
+import com.cylonid.nativealpha.WebSandboxActivity8
 import com.cylonid.nativealpha.WebViewActivity
 import com.cylonid.nativealpha.model.WebApp
 import org.junit.Assert.assertEquals
@@ -50,8 +52,21 @@ class ShadowLauncherTestAppTask {
     }
 }
 
+@Implements(Process::class)
+class ShadowLauncherTestProcess {
+    companion object {
+        val killedPids = mutableListOf<Int>()
+
+        @JvmStatic
+        @Implementation
+        fun killProcess(pid: Int) {
+            killedPids.add(pid)
+        }
+    }
+}
+
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], shadows = [ShadowLauncherTestAppTask::class])
+@Config(sdk = [34], shadows = [ShadowLauncherTestAppTask::class, ShadowLauncherTestProcess::class])
 class WebViewLauncherTest {
     private lateinit var context: Context
 
@@ -59,6 +74,7 @@ class WebViewLauncherTest {
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         WebViewLauncher.clearSlotCache()
+        ShadowLauncherTestProcess.killedPids.clear()
     }
 
     @Test
@@ -264,5 +280,104 @@ class WebViewLauncherTest {
                 containerId = 2
             }
         assertFalse(WebViewLauncher.startWebViewExcludingSlot(seventeenth, 2, context))
+    }
+
+    @Test
+    fun testStartWebViewReclaimsCachedPreferredSlotAfterMainProcessRestart() {
+        val app =
+            WebApp("https://linkedin.com", 3, 0).apply {
+                isUseContainer = true
+                containerId = 2
+            }
+        val am = context.getSystemService(ActivityManager::class.java)!!
+        val shadowAm = Shadows.shadowOf(am)
+        shadowAm.setAppTasks(emptyList())
+        shadowAm.setProcesses(
+            listOf(
+                ActivityManager.RunningAppProcessInfo("${context.packageName}:web_sandbox_2", 4202, emptyArray()),
+            ),
+        )
+
+        WebViewLauncher.startWebView(app, context)
+
+        val started = Shadows.shadowOf(context as android.app.Application).nextStartedActivity
+        assertNotNull(started)
+        assertEquals(WebSandboxActivity2::class.java.name, started!!.component?.className)
+        assertEquals(listOf(4202), ShadowLauncherTestProcess.killedPids)
+        assertEquals(2, WebViewLauncher.getLastSandboxSlot(3))
+    }
+
+    @Test
+    fun testStartWebViewReclaimsPreviousDynamicTaskSlotAfterMainProcessRestart() {
+        val app =
+            WebApp("https://ifixit.com", 9, 1).apply {
+                isUseContainer = true
+                containerId = 2
+            }
+        val am = context.getSystemService(ActivityManager::class.java)!!
+        val shadowAm = Shadows.shadowOf(am)
+        val deadDynamicTask = Shadow.newInstanceOf(ActivityManager.AppTask::class.java)
+        val shadowDeadTask = Shadow.extract<ShadowLauncherTestAppTask>(deadDynamicTask)
+        shadowDeadTask.taskInfoValue =
+            ActivityManager.RecentTaskInfo().apply {
+                taskId = 501
+                numActivities = 0
+                baseIntent = WebViewLauncher.createWebViewIntentForSlot(app, 8, context)!!
+            }
+        shadowAm.setAppTasks(listOf(deadDynamicTask))
+        shadowAm.setProcesses(
+            listOf(
+                ActivityManager.RunningAppProcessInfo("${context.packageName}:web_sandbox_8", 4208, emptyArray()),
+            ),
+        )
+
+        WebViewLauncher.startWebView(app, context)
+
+        val started = Shadows.shadowOf(context as android.app.Application).nextStartedActivity
+        assertNotNull(started)
+        assertEquals(WebSandboxActivity8::class.java.name, started!!.component?.className)
+        assertEquals(listOf(4208), ShadowLauncherTestProcess.killedPids)
+        assertEquals(8, WebViewLauncher.getLastSandboxSlot(9))
+    }
+
+    @Test
+    fun testStartWebViewPreservesAnotherKnownAppsCachedPreferredSlotInSameProcess() {
+        val linkedin =
+            WebApp("https://linkedin.com", 3, 0).apply {
+                isUseContainer = true
+                containerId = 2
+            }
+        val ifixit =
+            WebApp("https://ifixit.com", 9, 1).apply {
+                isUseContainer = true
+                containerId = 2
+            }
+        val am = context.getSystemService(ActivityManager::class.java)!!
+        val shadowAm = Shadows.shadowOf(am)
+        shadowAm.setAppTasks(emptyList())
+        shadowAm.setProcesses(emptyList())
+
+        // LinkedIn launches into slot 2, recording ownership of slot 2 in this main process.
+        WebViewLauncher.startWebView(linkedin, context)
+        assertEquals(2, WebViewLauncher.getLastSandboxSlot(3))
+        Shadows.shadowOf(context as android.app.Application).clearNextStartedActivities()
+
+        // LinkedIn is swiped away (no live task) while :web_sandbox_2 remains cached.
+        shadowAm.setAppTasks(emptyList())
+        shadowAm.setProcesses(
+            listOf(
+                ActivityManager.RunningAppProcessInfo("${context.packageName}:web_sandbox_2", 4202, emptyArray()),
+            ),
+        )
+
+        // iFixit (same containerId=2) should pick an idle slot without killing LinkedIn's cached slot.
+        WebViewLauncher.startWebView(ifixit, context)
+
+        val started = Shadows.shadowOf(context as android.app.Application).nextStartedActivity
+        assertNotNull(started)
+        assertEquals(WebSandboxActivity0::class.java.name, started!!.component?.className)
+        assertTrue(ShadowLauncherTestProcess.killedPids.isEmpty())
+        assertEquals(2, WebViewLauncher.getLastSandboxSlot(3))
+        assertEquals(0, WebViewLauncher.getLastSandboxSlot(9))
     }
 }
