@@ -666,9 +666,10 @@ class WebViewLauncherTest {
     }
 
     @Test
-    fun testStartWebViewEvictingExcludingSlotEvictsLruInsteadOfExcludedSlot() {
+    fun testStartWebViewEvictingExcludingSlotEvictsLruAndResetsItsTaskAndProcess() {
         val am = context.getSystemService(ActivityManager::class.java)!!
         val shadowAm = Shadows.shadowOf(am)
+        val shadowTasks = mutableListOf<ShadowLauncherTestAppTask>()
         val tasks =
             (0 until 16).map { slot ->
                 val otherApp =
@@ -684,9 +685,15 @@ class WebViewLauncherTest {
                         numActivities = 1
                         baseIntent = WebViewLauncher.createWebViewIntentForSlot(otherApp, slot, context)!!
                     }
+                shadowTasks.add(shadowTask)
                 task
             }
         shadowAm.setAppTasks(tasks)
+        shadowAm.setProcesses(
+            (0 until 16).map { slot ->
+                ActivityManager.RunningAppProcessInfo("${context.packageName}:web_sandbox_$slot", 4200 + slot, emptyArray())
+            },
+        )
 
         val seventeenth =
             WebApp("https://extra.example", 200, 16).apply {
@@ -698,5 +705,86 @@ class WebViewLauncherTest {
         assertNotNull(started)
         assertEquals(WebSandboxActivity15::class.java.name, started!!.component?.className)
         assertEquals(15, WebViewLauncher.getLastSandboxSlot(200))
+        assertTrue("Evicted LRU slot task must be finished", shadowTasks[15].finishedAndRemoved)
+        assertFalse("Excluded caller slot task must stay alive", shadowTasks[2].finishedAndRemoved)
+        assertEquals(listOf(4215), ShadowLauncherTestProcess.killedPids)
+    }
+
+    @Test
+    fun testFailedRegistryReadDuringNonContainerLaunchDoesNotEraseExistingRegistry() {
+        WebViewLauncher.recordLiveSandboxSlot(context, 8, 99)
+        val stateFile = java.io.File(context.noBackupFilesDir, "sandbox_slots.state")
+        assertTrue(stateFile.exists())
+        val originalContent = stateFile.readText()
+        assertTrue(originalContent.contains("8=99"))
+
+        // Make stateFile unreadable so readPersistedSlotOwnersOrThrow fails.
+        assertTrue(stateFile.setReadable(false))
+        try {
+            val nonSandboxedApp =
+                WebApp("https://plain.example", 50, 0).apply {
+                    isUseContainer = false
+                }
+            assertTrue(WebViewLauncher.tryStartWebView(nonSandboxedApp, context))
+        } finally {
+            stateFile.setReadable(true)
+        }
+
+        assertEquals(
+            "Existing sandbox slot registry must not be erased after a failed read",
+            originalContent,
+            stateFile.readText(),
+        )
+    }
+
+    @Test
+    fun testPendingClaimFromPriorBootOrFutureUptimeDoesNotBlockSlotSelection() {
+        val am = context.getSystemService(ActivityManager::class.java)!!
+        val shadowAm = Shadows.shadowOf(am)
+        val liveTasks =
+            (0 until 15).map { slot ->
+                val otherApp =
+                    WebApp("https://app$slot.example", 100 + slot, slot).apply {
+                        isUseContainer = true
+                        containerId = slot
+                    }
+                val task = Shadow.newInstanceOf(ActivityManager.AppTask::class.java)
+                val shadowTask = Shadow.extract<ShadowLauncherTestAppTask>(task)
+                shadowTask.taskInfoValue =
+                    ActivityManager.RecentTaskInfo().apply {
+                        taskId = 1300 + slot
+                        numActivities = 1
+                        baseIntent = WebViewLauncher.createWebViewIntentForSlot(otherApp, slot, context)!!
+                    }
+                task
+            }
+        shadowAm.setAppTasks(liveTasks)
+        shadowAm.setProcesses(emptyList())
+
+        // Simulate a pending claim written under an earlier boot count before device reboot.
+        android.provider.Settings.Global
+            .putInt(context.contentResolver, android.provider.Settings.Global.BOOT_COUNT, 5)
+        WebViewLauncher.recordPendingSandboxSlot(context, 15, 250, ttlMs = WebViewLauncher.PENDING_CLAIM_TTL_MS, bootCount = 4)
+        WebViewLauncher.clearSlotCache(clearPersisted = false)
+
+        val candidate =
+            WebApp("https://candidate.example", 251, 16).apply {
+                isUseContainer = true
+                containerId = 2
+            }
+        assertTrue(WebViewLauncher.startWebViewExcludingSlot(candidate, 2, context))
+        val started = Shadows.shadowOf(context as android.app.Application).nextStartedActivity
+        assertNotNull(started)
+        assertEquals(WebSandboxActivity15::class.java.name, started!!.component?.className)
+        assertEquals(15, WebViewLauncher.getLastSandboxSlot(251))
+
+        // Also verify a pending claim far beyond PENDING_CLAIM_TTL_MS (e.g., pre-reboot high uptime) expires.
+        Shadows.shadowOf(context as android.app.Application).clearNextStartedActivities()
+        WebViewLauncher.recordPendingSandboxSlot(context, 15, 252, ttlMs = 3_600_000L, bootCount = 5)
+        WebViewLauncher.clearSlotCache(clearPersisted = false)
+        assertTrue(WebViewLauncher.startWebViewExcludingSlot(candidate, 2, context))
+        val startedAfterUptimeReset = Shadows.shadowOf(context as android.app.Application).nextStartedActivity
+        assertNotNull(startedAfterUptimeReset)
+        assertEquals(WebSandboxActivity15::class.java.name, startedAfterUptimeReset!!.component?.className)
     }
 }
