@@ -16,7 +16,13 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(
+    sdk = [34],
+    shadows = [
+        com.cylonid.nativealpha.util.ShadowToggleableShortcutManager::class,
+        com.cylonid.nativealpha.util.ShadowToggleableShortcutInfo::class,
+    ],
+)
 class WebAppListViewModelTest {
     private lateinit var context: Context
     private lateinit var dataManager: DataManager
@@ -24,6 +30,8 @@ class WebAppListViewModelTest {
 
     @Before
     fun setup() {
+        com.cylonid.nativealpha.util.ShadowToggleableShortcutManager
+            .reset()
         context = ApplicationProvider.getApplicationContext()
         dataManager = DataManager.getInstance()
         dataManager.websites.clear()
@@ -121,5 +129,44 @@ class WebAppListViewModelTest {
         val state = viewModel.uiState.value
         assertEquals(4, state.allWebApps.size)
         assertTrue(state.allWebApps.any { it.baseUrl == "https://wikipedia.org" })
+    }
+
+    @Test
+    fun testUndoDeleteWithContextReEnablesDisabledPinnedShortcut() {
+        val scManager = context.getSystemService(android.content.pm.ShortcutManager::class.java)!!
+        val target = viewModel.uiState.value.filteredWebApps[1] // GitHub, ID = 1
+        val intent =
+            android.content.Intent(context, com.cylonid.nativealpha.ShortcutLauncherActivity::class.java).apply {
+                action = android.content.Intent.ACTION_VIEW
+                putExtra(com.cylonid.nativealpha.util.Const.INTENT_WEBAPPID, target.ID)
+            }
+        scManager.requestPinShortcut(
+            android.content.pm.ShortcutInfo
+                .Builder(context, "webapp_${target.ID}")
+                .setShortLabel(target.title)
+                .setIntent(intent)
+                .build(),
+            null,
+        )
+        assertTrue(scManager.pinnedShortcuts.first { it.id == "webapp_${target.ID}" }.isEnabled)
+
+        viewModel.deleteWebApp(context, target)
+        // Drain deleteShortcuts before triggering undo so we also verify deletion disabled it.
+        kotlinx.coroutines.runBlocking {
+            com.cylonid.nativealpha.util.ShortcutIconUtils
+                .enableShortcutsJob(listOf(-999), context)
+                ?.join()
+        }
+        assertFalse(scManager.pinnedShortcuts.first { it.id == "webapp_${target.ID}" }.isEnabled)
+
+        viewModel.undoDelete(context)
+        kotlinx.coroutines.runBlocking {
+            com.cylonid.nativealpha.util.ShortcutIconUtils
+                .enableShortcutsJob(listOf(-999), context)
+                ?.join()
+        }
+
+        val shortcut = scManager.pinnedShortcuts.first { it.id == "webapp_${target.ID}" }
+        assertTrue("Pinned shortcut should be re-enabled after undoDelete", shortcut.isEnabled)
     }
 }

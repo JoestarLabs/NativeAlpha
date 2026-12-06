@@ -501,4 +501,72 @@ class WebViewActivityLifecycleAndUaTest {
         assertTrue(SandboxManager.getInstance().isCurrentProcessInitializedFor(linkedin))
         controller.destroy()
     }
+
+    @Test
+    fun testBiometricProtectedWebViewHidesOnStopAndTriggersGateOnUnresolvedResumeIntent() {
+        val controller = buildStartedActivity()
+        val activity = controller.get()
+        assertNotNull(activity.webView)
+        val rootView = activity.findViewById<android.view.View>(R.id.webviewActivity)
+        assertNotNull(rootView)
+        assertEquals(android.view.View.VISIBLE, rootView.visibility)
+
+        // Enable biometric protection on the active webapp and background the activity.
+        DataManager.getInstance().websites[0].isBiometricProtection = true
+        controller.pause().stop()
+        assertEquals(android.view.View.GONE, rootView.visibility)
+
+        // Deliver an unresolved app ID (-1) while returning to foreground.
+        val invalidIntent =
+            Intent(context, WebViewActivity::class.java).apply {
+                putExtra(Const.INTENT_WEBAPPID, -1)
+            }
+        controller.newIntent(invalidIntent).start().resume()
+
+        // Must stay hidden, restore the active webapp ID, and run the biometric gate.
+        assertEquals(android.view.View.GONE, rootView.visibility)
+        assertEquals(0, activity.intent.getIntExtra(Const.INTENT_WEBAPPID, -1))
+        val promptShowingField = WebViewActivity::class.java.getDeclaredField("isBiometricPromptShowing")
+        promptShowingField.isAccessible = true
+        val authField = WebViewActivity::class.java.getDeclaredField("isBiometricAuthenticated")
+        authField.isAccessible = true
+        assertFalse(authField.getBoolean(activity))
+        assertTrue(activity.isFinishing || promptShowingField.getBoolean(activity))
+        controller.destroy()
+    }
+
+    @Test
+    fun testBiometricProtectedWebViewStaysHiddenWhenRedirectingMismatchedValidIntent() {
+        val dm = DataManager.getInstance()
+        val otherApp =
+            WebApp("https://other.example", 1, 1).apply {
+                title = "Other"
+                isOverrideGlobalSettings = true
+                isUseContainer = false
+            }
+        dm.websites.add(otherApp)
+        dm.saveWebAppData()
+
+        val controller = buildStartedActivity()
+        val activity = controller.get()
+        val rootView = activity.findViewById<android.view.View>(R.id.webviewActivity)
+        assertNotNull(rootView)
+
+        dm.websites[0].isBiometricProtection = true
+        controller.pause().stop()
+        assertEquals(android.view.View.GONE, rootView.visibility)
+
+        val mismatchedIntent =
+            Intent(context, WebViewActivity::class.java).apply {
+                putExtra(Const.INTENT_WEBAPPID, 1)
+            }
+        controller.newIntent(mismatchedIntent).start().resume()
+
+        assertEquals(android.view.View.GONE, rootView.visibility)
+        assertFalse(activity.isFinishing)
+        val started = Shadows.shadowOf(activity).nextStartedActivity
+        assertNotNull(started)
+        assertEquals(1, started!!.getIntExtra(Const.INTENT_WEBAPPID, -1))
+        controller.destroy()
+    }
 }
