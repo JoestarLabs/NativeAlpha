@@ -33,10 +33,16 @@ import com.cylonid.nativealpha.model.WebApp
 import com.google.android.material.snackbar.Snackbar
 import com.jakewharton.processphoenix.ProcessPhoenix
 import timber.log.Timber
+import java.io.File
+import java.io.RandomAccessFile
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 object WebViewLauncher {
     private const val LEGACY_SANDBOX_ALIAS_PREFIX = ".__WebViewActivity_"
+    private const val SLOT_LOCK_FILE = "sandbox_slots.lock"
+    private const val SLOT_STATE_FILE = "sandbox_slots.state"
 
     private val SANDBOX_ACTIVITIES: Array<Class<out Activity>> =
         arrayOf(
@@ -62,6 +68,10 @@ object WebViewLauncher {
         SANDBOX_ACTIVITIES.withIndex().associate { (index, clazz) -> clazz.name to index }
 
     private val lastSlotForWebApp = ConcurrentHashMap<Int, Int>()
+    private val slotLock = ReentrantLock()
+
+    @Volatile
+    private var lastSlotStateFile: File? = null
 
     private fun documentUriFor(webappId: Int): Uri = "nativealpha://webapp/$webappId".toUri()
 
@@ -98,21 +108,198 @@ object WebViewLauncher {
     @JvmStatic
     fun getLastSandboxSlot(webappId: Int): Int = lastSlotForWebApp[webappId] ?: Const.NO_CONTAINER
 
-    private fun recordSlotAssignment(
+    private fun assignSlotOwner(
+        slotOwners: MutableMap<Int, Int>,
         webappId: Int,
         slot: Int,
     ) {
-        lastSlotForWebApp.entries.removeIf { it.key != webappId && it.value == slot }
-        lastSlotForWebApp[webappId] = slot
+        slotOwners.entries.removeIf { it.value == webappId && it.key != slot }
+        slotOwners[slot] = webappId
     }
 
-    private fun clearSlotOwner(slot: Int) {
-        lastSlotForWebApp.entries.removeIf { it.value == slot }
+    private fun resolveSlotStorageDir(context: Context): File? =
+        runCatching { context.noBackupFilesDir }.getOrNull()
+            ?: runCatching { context.filesDir }.getOrNull()
+
+    private fun readPersistedSlotOwners(stateFile: File): MutableMap<Int, Int> {
+        val result = LinkedHashMap<Int, Int>()
+        if (!stateFile.exists()) {
+            return result
+        }
+        runCatching {
+            stateFile.forEachLine { line ->
+                val parts = line.trim().split('=')
+                if (parts.size == 2) {
+                    val slot = parts[0].toIntOrNull()
+                    val webappId = parts[1].toIntOrNull()
+                    if (slot != null && slot in SANDBOX_ACTIVITIES.indices && webappId != null && webappId >= 0) {
+                        result[slot] = webappId
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    private fun writePersistedSlotOwners(
+        stateFile: File,
+        slotOwners: Map<Int, Int>,
+    ) {
+        runCatching {
+            val content =
+                buildString {
+                    for ((slot, webappId) in slotOwners.entries.sortedBy { it.key }) {
+                        if (slot in SANDBOX_ACTIVITIES.indices && webappId >= 0) {
+                            append(slot)
+                            append('=')
+                            append(webappId)
+                            append('\n')
+                        }
+                    }
+                }
+            stateFile.writeText(content)
+        }
+    }
+
+    private fun syncInMemoryCacheFrom(slotOwners: Map<Int, Int>) {
+        lastSlotForWebApp.clear()
+        for ((slot, webappId) in slotOwners) {
+            if (slot in SANDBOX_ACTIVITIES.indices && webappId >= 0) {
+                lastSlotForWebApp[webappId] = slot
+            }
+        }
+    }
+
+    private fun <T> withCrossProcessSlotLock(
+        context: Context,
+        block: (slotOwners: MutableMap<Int, Int>) -> T,
+    ): T =
+        slotLock.withLock {
+            val dir = resolveSlotStorageDir(context)
+            val stateFile = dir?.let { File(it, SLOT_STATE_FILE) }
+            val lockHandle =
+                if (dir != null) {
+                    runCatching {
+                        if (!dir.exists()) {
+                            dir.mkdirs()
+                        }
+                        val raf = RandomAccessFile(File(dir, SLOT_LOCK_FILE), "rw")
+                        val fileLock =
+                            try {
+                                raf.channel.lock()
+                            } catch (t: Throwable) {
+                                runCatching { raf.close() }
+                                throw t
+                            }
+                        lastSlotStateFile = stateFile
+                        Pair(raf, fileLock)
+                    }.onFailure { err ->
+                        Timber.w(err, "Falling back to in-memory sandbox slot lock")
+                    }.getOrNull()
+                } else {
+                    null
+                }
+
+            if (lockHandle != null && stateFile != null) {
+                val (raf, fileLock) = lockHandle
+                try {
+                    val slotOwners = readPersistedSlotOwners(stateFile)
+                    val result = block(slotOwners)
+                    writePersistedSlotOwners(stateFile, slotOwners)
+                    syncInMemoryCacheFrom(slotOwners)
+                    return@withLock result
+                } finally {
+                    runCatching { fileLock.release() }
+                    runCatching { raf.close() }
+                }
+            }
+
+            val fallbackOwners = LinkedHashMap<Int, Int>()
+            for ((webappId, slot) in lastSlotForWebApp) {
+                if (slot in SANDBOX_ACTIVITIES.indices && webappId >= 0) {
+                    fallbackOwners[slot] = webappId
+                }
+            }
+            val result = block(fallbackOwners)
+            syncInMemoryCacheFrom(fallbackOwners)
+            result
+        }
+
+    @JvmStatic
+    fun recordLiveSandboxSlot(
+        context: Context,
+        slot: Int,
+        webappId: Int,
+    ) {
+        if (slot !in SANDBOX_ACTIVITIES.indices || webappId < 0) return
+        withCrossProcessSlotLock(context) { slotOwners ->
+            assignSlotOwner(slotOwners, webappId, slot)
+        }
+    }
+
+    @JvmStatic
+    fun closeAndClearSandboxSlotsForWebApp(
+        context: Context,
+        webappId: Int,
+        candidateSlots: Set<Int>,
+        activityManager: ActivityManager,
+    ) {
+        withCrossProcessSlotLock(context) { slotOwners ->
+            val closedSlots = LinkedHashSet<Int>()
+            val activeOtherSlots = HashSet<Int>()
+            for (task in activityManager.appTasks.orEmpty()) {
+                val taskInfo = runCatching { task.taskInfo }.getOrNull() ?: continue
+                val baseIntent = taskInfo.baseIntent ?: continue
+                val id = baseIntent.getIntExtra(Const.INTENT_WEBAPPID, -1)
+                val slot = getSandboxSlotForComponent(baseIntent.component)
+                if (id == webappId) {
+                    if (slot != Const.NO_CONTAINER) {
+                        closedSlots.add(slot)
+                    }
+                    runCatching { task.finishAndRemoveTask() }
+                } else if (slot != Const.NO_CONTAINER && taskInfo.numActivities > 0) {
+                    activeOtherSlots.add(slot)
+                    if (id >= 0) {
+                        assignSlotOwner(slotOwners, id, slot)
+                    }
+                }
+            }
+            for ((slot, ownerId) in slotOwners) {
+                if (ownerId == webappId) {
+                    closedSlots.add(slot)
+                }
+            }
+            for (slot in candidateSlots) {
+                if (slot in SANDBOX_ACTIVITIES.indices) {
+                    closedSlots.add(slot)
+                }
+            }
+            for (slot in closedSlots) {
+                val owner = slotOwners[slot]
+                if (slot !in activeOtherSlots && (owner == null || owner == webappId)) {
+                    ProcessUtils.killWebSandbox(slot, activityManager)
+                    slotOwners.remove(slot)
+                }
+            }
+        }
+    }
+
+    @JvmStatic
+    fun clearAllSandboxSlotOwners(context: Context) {
+        withCrossProcessSlotLock(context) { slotOwners ->
+            slotOwners.clear()
+        }
     }
 
     @VisibleForTesting
-    fun clearSlotCache() {
-        lastSlotForWebApp.clear()
+    @JvmOverloads
+    fun clearSlotCache(clearPersisted: Boolean = true) {
+        slotLock.withLock {
+            lastSlotForWebApp.clear()
+            if (clearPersisted) {
+                runCatching { lastSlotStateFile?.delete() }
+            }
+        }
     }
 
     private fun getTaskId(taskInfo: ActivityManager.RecentTaskInfo): Int =
@@ -183,33 +370,35 @@ object WebViewLauncher {
         val callerSlot = if (c is Activity) getSandboxSlotForClass(c.javaClass) else Const.NO_CONTAINER
         val activityManager = c.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
 
-        if (activityManager != null &&
-            moveExistingLiveTaskToFront(webapp, activityManager, callerTaskId, excludedSlot)
-        ) {
-            return true
-        }
-
-        val targetSlot =
-            if (webapp.isUseContainer) {
-                selectSandboxSlot(webapp, activityManager, excludedSlot, callerSlot, allowEviction)
-            } else {
-                Const.NO_CONTAINER
+        return withCrossProcessSlotLock(c) { slotOwners ->
+            if (activityManager != null &&
+                moveExistingLiveTaskToFront(webapp, activityManager, callerTaskId, excludedSlot, slotOwners)
+            ) {
+                return@withCrossProcessSlotLock true
             }
-        if (webapp.isUseContainer && targetSlot == Const.NO_CONTAINER) {
-            return false
-        }
 
-        val intent = createWebViewIntentForSlot(webapp, targetSlot, c) ?: return false
-        if (activityManager != null) {
-            cleanupStaleTasksForWebApp(webapp, intent, activityManager, callerTaskId)
+            val targetSlot =
+                if (webapp.isUseContainer) {
+                    selectSandboxSlot(webapp, activityManager, excludedSlot, callerSlot, allowEviction, slotOwners)
+                } else {
+                    Const.NO_CONTAINER
+                }
+            if (webapp.isUseContainer && targetSlot == Const.NO_CONTAINER) {
+                return@withCrossProcessSlotLock false
+            }
+
+            val intent = createWebViewIntentForSlot(webapp, targetSlot, c) ?: return@withCrossProcessSlotLock false
+            if (activityManager != null) {
+                cleanupStaleTasksForWebApp(webapp, intent, activityManager, callerTaskId)
+            }
+            if (webapp.isUseContainer) {
+                assignSlotOwner(slotOwners, webapp.ID, targetSlot)
+            } else {
+                slotOwners.entries.removeIf { it.value == webapp.ID }
+            }
+            c.startActivity(intent)
+            true
         }
-        if (webapp.isUseContainer) {
-            recordSlotAssignment(webapp.ID, targetSlot)
-        } else {
-            lastSlotForWebApp.remove(webapp.ID)
-        }
-        c.startActivity(intent)
-        return true
     }
 
     private fun moveExistingLiveTaskToFront(
@@ -217,6 +406,7 @@ object WebViewLauncher {
         activityManager: ActivityManager,
         excludeTaskId: Int,
         excludedSlot: Int,
+        slotOwners: MutableMap<Int, Int>,
     ): Boolean {
         var moved = false
         for (task in activityManager.appTasks.orEmpty()) {
@@ -235,7 +425,7 @@ object WebViewLauncher {
                     if (webapp.isUseContainer) {
                         val slot = getSandboxSlotForComponent(baseIntent.component)
                         if (slot != Const.NO_CONTAINER) {
-                            recordSlotAssignment(webapp.ID, slot)
+                            assignSlotOwner(slotOwners, webapp.ID, slot)
                         }
                     }
                     continue
@@ -280,6 +470,7 @@ object WebViewLauncher {
         excludedSlot: Int,
         callerSlot: Int,
         allowEviction: Boolean,
+        slotOwners: MutableMap<Int, Int>,
     ): Int {
         val preferredSlot = webapp.containerId
         if (activityManager == null) {
@@ -287,6 +478,20 @@ object WebViewLauncher {
                 preferredSlot
             } else {
                 SANDBOX_ACTIVITIES.indices.firstOrNull { it != excludedSlot } ?: Const.NO_CONTAINER
+            }
+        }
+
+        // Snapshot running processes BEFORE appTasks so a concurrently launched task cannot be
+        // observed in runningProcessSlots while missing from busySlots.
+        val runningProcessSlots = HashSet<Int>()
+        for (processInfo in activityManager.runningAppProcesses.orEmpty()) {
+            val processName = processInfo.processName ?: continue
+            val idx = processName.lastIndexOf(":web_sandbox_")
+            if (idx >= 0) {
+                val parsed = processName.substring(idx + ":web_sandbox_".length).toIntOrNull()
+                if (parsed != null && parsed in SANDBOX_ACTIVITIES.indices) {
+                    runningProcessSlots.add(parsed)
+                }
             }
         }
 
@@ -306,73 +511,63 @@ object WebViewLauncher {
                 if (baseId != webapp.ID) {
                     busySlots.add(slot)
                     lruLiveSlots.add(slot)
+                    if (baseId >= 0) {
+                        assignSlotOwner(slotOwners, baseId, slot)
+                    }
                 }
             } else if (baseId == webapp.ID && previousTaskSlot == Const.NO_CONTAINER) {
                 previousTaskSlot = slot
             }
         }
 
-        val runningProcessSlots = HashSet<Int>()
-        for (processInfo in activityManager.runningAppProcesses.orEmpty()) {
-            val processName = processInfo.processName ?: continue
-            val idx = processName.lastIndexOf(":web_sandbox_")
-            if (idx >= 0) {
-                val parsed = processName.substring(idx + ":web_sandbox_".length).toIntOrNull()
-                if (parsed != null && parsed in SANDBOX_ACTIVITIES.indices) {
-                    runningProcessSlots.add(parsed)
+        // Priority 1a: Reuse or reclaim the slot persistently recorded as owned by this exact webapp.
+        // Because slotOwners is persisted across restarts under the cross-process lock, dynamic slot
+        // ownership survives both main-process restarts and task removal without sweeping other slots.
+        val ownedSlot = slotOwners.entries.firstOrNull { it.value == webapp.ID }?.key
+        val warmInMemory = ownedSlot != null && lastSlotForWebApp[webapp.ID] == ownedSlot
+        if (ownedSlot != null && ownedSlot in SANDBOX_ACTIVITIES.indices && ownedSlot !in busySlots) {
+            if (!warmInMemory && ownedSlot in runningProcessSlots && ownedSlot != callerSlot) {
+                ProcessUtils.killWebSandbox(ownedSlot, activityManager)
+                slotOwners.remove(ownedSlot)
+            }
+            return ownedSlot
+        }
+
+        // Priority 1b: Fallback recovery from a surviving zero-activity task in appTasks
+        // (e.g., first launch after upgrading before slotOwners was populated).
+        if (previousTaskSlot != Const.NO_CONTAINER && previousTaskSlot !in busySlots) {
+            val owner = slotOwners[previousTaskSlot]
+            if (owner == null || owner == webapp.ID) {
+                if (previousTaskSlot in runningProcessSlots && previousTaskSlot != callerSlot) {
+                    ProcessUtils.killWebSandbox(previousTaskSlot, activityManager)
+                    slotOwners.remove(previousTaskSlot)
                 }
+                return previousTaskSlot
             }
-        }
-
-        // Priority 1a: Reuse the warm/last slot owned by this exact webapp.
-        val lastSlot = lastSlotForWebApp[webapp.ID]
-        if (lastSlot != null && lastSlot in SANDBOX_ACTIVITIES.indices && lastSlot !in busySlots) {
-            return lastSlot
-        }
-
-        // When this process has no cached slot record for webapp (e.g., after a main-process restart),
-        // any running sandbox process with no live task and no known owner in lastSlotForWebApp could
-        // still hold webapp's WebView data directory lock from an earlier dynamic slot whose task was
-        // removed. Reclaim those untracked orphan cached processes before allocating a slot.
-        if (lastSlot == null) {
-            val knownOwnedSlots = lastSlotForWebApp.values.toHashSet()
-            val orphanSlots =
-                runningProcessSlots.filter { slot ->
-                    slot !in busySlots && slot != callerSlot && slot !in knownOwnedSlots
-                }
-            for (orphanSlot in orphanSlots) {
-                ProcessUtils.killWebSandbox(orphanSlot, activityManager)
-                clearSlotOwner(orphanSlot)
-                runningProcessSlots.remove(orphanSlot)
-            }
-        }
-
-        // Priority 1b: After a main-process restart, recover this webapp's last dynamic slot
-        // recorded in appTasks.
-        if (lastSlot == null && previousTaskSlot != Const.NO_CONTAINER && previousTaskSlot !in busySlots) {
-            if (previousTaskSlot in runningProcessSlots && previousTaskSlot != callerSlot) {
-                ProcessUtils.killWebSandbox(previousTaskSlot, activityManager)
-                clearSlotOwner(previousTaskSlot)
-            }
-            return previousTaskSlot
         }
 
         // Priority 1c: Use preferredSlot when not busy. Never kill the caller's own slot, and
-        // preserve another known app's warm cache in the same process when idle slots are available.
+        // preserve a slot owned by another webapp (including an in-flight launch from another process).
         if (preferredSlot in SANDBOX_ACTIVITIES.indices && preferredSlot !in busySlots) {
-            if (preferredSlot !in runningProcessSlots || preferredSlot == callerSlot) {
-                return preferredSlot
-            }
-            val ownedByAnotherKnownApp =
-                lastSlotForWebApp.entries.any { it.key != webapp.ID && it.value == preferredSlot }
-            if (!ownedByAnotherKnownApp) {
-                ProcessUtils.killWebSandbox(preferredSlot, activityManager)
-                clearSlotOwner(preferredSlot)
+            val owner = slotOwners[preferredSlot]
+            if (owner == null || owner == webapp.ID) {
+                if (preferredSlot in runningProcessSlots && preferredSlot != callerSlot) {
+                    ProcessUtils.killWebSandbox(preferredSlot, activityManager)
+                    slotOwners.remove(preferredSlot)
+                }
                 return preferredSlot
             }
         }
 
-        // Priority 2: Pick any completely idle (not running) sandbox slot.
+        // Priority 2a: Pick any completely idle and unclaimed sandbox slot first, avoiding slots
+        // freshly claimed by an in-flight launch from another process.
+        for (slot in SANDBOX_ACTIVITIES.indices) {
+            if (slot !in busySlots && slot !in runningProcessSlots && !slotOwners.containsKey(slot)) {
+                return slot
+            }
+        }
+
+        // Priority 2b: Pick any completely idle (not running) sandbox slot.
         for (slot in SANDBOX_ACTIVITIES.indices) {
             if (slot !in busySlots && slot !in runningProcessSlots) {
                 return slot
@@ -392,7 +587,7 @@ object WebViewLauncher {
             }
         if (reclaimSlot != Const.NO_CONTAINER) {
             ProcessUtils.killWebSandbox(reclaimSlot, activityManager)
-            clearSlotOwner(reclaimSlot)
+            slotOwners.remove(reclaimSlot)
             return reclaimSlot
         }
 
@@ -412,36 +607,38 @@ object WebViewLauncher {
     ): Boolean {
         val activityManager = activity.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
         val currentTaskId = activity.taskId
-        var moved = false
-        for (task in activityManager.appTasks.orEmpty()) {
-            val taskInfo = runCatching { task.taskInfo }.getOrNull() ?: continue
-            val taskId = getTaskId(taskInfo)
-            if (currentTaskId >= 0 && taskId == currentTaskId) continue
-            val baseIntent = taskInfo.baseIntent ?: continue
-            if (isTrampolineComponent(baseIntent.component)) continue
-            val baseId = baseIntent.getIntExtra(Const.INTENT_WEBAPPID, -1)
-            if (baseId != webapp.ID) continue
+        return withCrossProcessSlotLock(activity) { slotOwners ->
+            var moved = false
+            for (task in activityManager.appTasks.orEmpty()) {
+                val taskInfo = runCatching { task.taskInfo }.getOrNull() ?: continue
+                val taskId = getTaskId(taskInfo)
+                if (currentTaskId >= 0 && taskId == currentTaskId) continue
+                val baseIntent = taskInfo.baseIntent ?: continue
+                if (isTrampolineComponent(baseIntent.component)) continue
+                val baseId = baseIntent.getIntExtra(Const.INTENT_WEBAPPID, -1)
+                if (baseId != webapp.ID) continue
 
-            val matchesMode = isMatchingModeComponent(webapp, baseIntent.component)
-            if (matchesMode && taskInfo.numActivities > 0 && !moved) {
-                if (runCatching { task.moveToFront() }.isSuccess) {
-                    moved = true
-                    if (webapp.isUseContainer) {
-                        val slot = getSandboxSlotForComponent(baseIntent.component)
-                        if (slot != Const.NO_CONTAINER) {
-                            recordSlotAssignment(webapp.ID, slot)
+                val matchesMode = isMatchingModeComponent(webapp, baseIntent.component)
+                if (matchesMode && taskInfo.numActivities > 0 && !moved) {
+                    if (runCatching { task.moveToFront() }.isSuccess) {
+                        moved = true
+                        if (webapp.isUseContainer) {
+                            val slot = getSandboxSlotForComponent(baseIntent.component)
+                            if (slot != Const.NO_CONTAINER) {
+                                assignSlotOwner(slotOwners, webapp.ID, slot)
+                            }
                         }
+                        continue
                     }
-                    continue
+                }
+
+                // Clean up any dead duplicate or mismatched-mode task for the same webapp.
+                if (moved || !matchesMode || taskInfo.numActivities <= 0) {
+                    runCatching { task.finishAndRemoveTask() }
                 }
             }
-
-            // Clean up any dead duplicate or mismatched-mode task for the same webapp.
-            if (moved || !matchesMode || taskInfo.numActivities <= 0) {
-                runCatching { task.finishAndRemoveTask() }
-            }
+            moved
         }
-        return moved
     }
 
     @JvmStatic

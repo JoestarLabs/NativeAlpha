@@ -382,7 +382,7 @@ class WebViewLauncherTest {
     }
 
     @Test
-    fun testStartWebViewReclaimsOrphanDynamicSlotAfterTaskRemovedAndMainProcessRestart() {
+    fun testStartWebViewReclaimsPersistedDynamicSlotAfterTaskRemovedAndMainProcessRestart() {
         val linkedin =
             WebApp("https://linkedin.com", 3, 0).apply {
                 isUseContainer = true
@@ -393,6 +393,11 @@ class WebViewLauncherTest {
                 isUseContainer = true
                 containerId = 2
             }
+        // Record iFixit's dynamic slot 8 ownership, then wipe only in-memory state to simulate
+        // a main-process restart after iFixit's task was removed.
+        WebViewLauncher.recordLiveSandboxSlot(context, 8, ifixit.ID)
+        WebViewLauncher.clearSlotCache(clearPersisted = false)
+
         val am = context.getSystemService(ActivityManager::class.java)!!
         val shadowAm = Shadows.shadowOf(am)
         val linkedinTask = Shadow.newInstanceOf(ActivityManager.AppTask::class.java)
@@ -403,8 +408,6 @@ class WebViewLauncherTest {
                 numActivities = 1
                 baseIntent = WebViewLauncher.createWebViewIntentForSlot(linkedin, 2, context)!!
             }
-        // iFixit's earlier dynamic slot 8 task was removed, leaving only LinkedIn's task in appTasks,
-        // while :web_sandbox_8 remains alive as an untracked cached process after a main-process restart.
         shadowAm.setAppTasks(listOf(linkedinTask))
         shadowAm.setProcesses(
             listOf(
@@ -419,7 +422,77 @@ class WebViewLauncherTest {
         assertFalse(ShadowLauncherTestProcess.killedPids.contains(4202))
         val started = Shadows.shadowOf(context as android.app.Application).nextStartedActivity
         assertNotNull(started)
-        assertNotEquals(WebSandboxActivity2::class.java.name, started!!.component?.className)
+        assertEquals(WebSandboxActivity8::class.java.name, started!!.component?.className)
+        assertEquals(8, WebViewLauncher.getLastSandboxSlot(9))
+    }
+
+    @Test
+    fun testStartWebViewNeverKillsAnotherProcessClaimedOrUnrelatedSlot() {
+        // Another sandbox process just launched webapp 12 into slot 8 and recorded ownership in the
+        // shared persisted store; appTasks has not yet reflected its task in this process's snapshot.
+        WebViewLauncher.recordLiveSandboxSlot(context, 8, 12)
+        WebViewLauncher.clearSlotCache(clearPersisted = false)
+
+        val app =
+            WebApp("https://ifixit.com", 9, 1).apply {
+                isUseContainer = true
+                containerId = 2
+            }
+        val am = context.getSystemService(ActivityManager::class.java)!!
+        val shadowAm = Shadows.shadowOf(am)
+        shadowAm.setAppTasks(emptyList())
+        shadowAm.setProcesses(
+            listOf(
+                ActivityManager.RunningAppProcessInfo("${context.packageName}:web_sandbox_8", 4208, emptyArray()),
+            ),
+        )
+
+        WebViewLauncher.startWebView(app, context)
+
+        assertTrue("Must not kill another process's sandbox slot", ShadowLauncherTestProcess.killedPids.isEmpty())
+        val started = Shadows.shadowOf(context as android.app.Application).nextStartedActivity
+        assertNotNull(started)
+        assertEquals(WebSandboxActivity2::class.java.name, started!!.component?.className)
+        assertEquals(2, WebViewLauncher.getLastSandboxSlot(9))
+    }
+
+    @Test
+    fun testStartWebViewSkipsCrossProcessInFlightClaimedIdleSlot() {
+        val linkedin =
+            WebApp("https://linkedin.com", 3, 0).apply {
+                isUseContainer = true
+                containerId = 2
+            }
+        val ifixit =
+            WebApp("https://ifixit.com", 9, 1).apply {
+                isUseContainer = true
+                containerId = 2
+            }
+        // Another process just claimed slot 0 for webapp 12 (startActivity in flight, process not yet spawned).
+        WebViewLauncher.recordLiveSandboxSlot(context, 0, 12)
+        WebViewLauncher.clearSlotCache(clearPersisted = false)
+
+        val am = context.getSystemService(ActivityManager::class.java)!!
+        val shadowAm = Shadows.shadowOf(am)
+        val linkedinTask = Shadow.newInstanceOf(ActivityManager.AppTask::class.java)
+        val shadowLinkedin = Shadow.extract<ShadowLauncherTestAppTask>(linkedinTask)
+        shadowLinkedin.taskInfoValue =
+            ActivityManager.RecentTaskInfo().apply {
+                taskId = 602
+                numActivities = 1
+                baseIntent = WebViewLauncher.createWebViewIntentForSlot(linkedin, 2, context)!!
+            }
+        shadowAm.setAppTasks(listOf(linkedinTask))
+        shadowAm.setProcesses(emptyList())
+
+        WebViewLauncher.startWebView(ifixit, context)
+
+        assertTrue(ShadowLauncherTestProcess.killedPids.isEmpty())
+        val started = Shadows.shadowOf(context as android.app.Application).nextStartedActivity
+        assertNotNull(started)
+        assertNotEquals(WebSandboxActivity0::class.java.name, started!!.component?.className)
+        assertNotEquals(WebSandboxActivity2::class.java.name, started.component?.className)
+        assertEquals(1, WebViewLauncher.getLastSandboxSlot(9))
     }
 
     @Test

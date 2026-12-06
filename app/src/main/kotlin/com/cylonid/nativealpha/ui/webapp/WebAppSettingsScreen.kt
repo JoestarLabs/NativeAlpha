@@ -144,43 +144,26 @@ fun WebAppSettingsScreen(
         if (isGlobalWebApp) {
             if (activityManager != null) {
                 ProcessUtils.closeAllWebAppsAndProcesses(activityManager)
+                WebViewLauncher.clearAllSandboxSlotOwners(context)
             }
             dataManager.settings.globalWebApp = currentDraft
             dataManager.settings.isUseBuiltinPdfViewer = currentDraft.isUseBuiltinPdfViewer
             dataManager.saveGlobalSettings()
         } else {
             if (activityManager != null) {
-                val closedSlots = mutableSetOf<Int>()
-                val activeOtherSlots = mutableSetOf<Int>()
-                for (task in activityManager.appTasks.orEmpty()) {
-                    val taskInfo = runCatching { task.taskInfo }.getOrNull() ?: continue
-                    val baseIntent = taskInfo.baseIntent ?: continue
-                    val id = baseIntent.getIntExtra(Const.INTENT_WEBAPPID, -1)
-                    val slot = WebViewLauncher.getSandboxSlotForComponent(baseIntent.component)
-                    if (id == webappId) {
-                        if (slot != Const.NO_CONTAINER) {
-                            closedSlots.add(slot)
-                        }
-                        runCatching { task.finishAndRemoveTask() }
-                    } else if (slot != Const.NO_CONTAINER && taskInfo.numActivities > 0) {
-                        activeOtherSlots.add(slot)
-                    }
-                }
-                val lastSlot = WebViewLauncher.getLastSandboxSlot(webappId)
-                if (lastSlot != Const.NO_CONTAINER) {
-                    closedSlots.add(lastSlot)
-                }
+                val candidateSlots = mutableSetOf<Int>()
                 if (initialWebApp.containerId != Const.NO_CONTAINER) {
-                    closedSlots.add(initialWebApp.containerId)
+                    candidateSlots.add(initialWebApp.containerId)
                 }
                 if (currentDraft.containerId != Const.NO_CONTAINER) {
-                    closedSlots.add(currentDraft.containerId)
+                    candidateSlots.add(currentDraft.containerId)
                 }
-                for (slot in closedSlots) {
-                    if (slot !in activeOtherSlots) {
-                        ProcessUtils.killWebSandbox(slot, activityManager)
-                    }
-                }
+                WebViewLauncher.closeAndClearSandboxSlotsForWebApp(
+                    context = context,
+                    webappId = webappId,
+                    candidateSlots = candidateSlots,
+                    activityManager = activityManager,
+                )
             }
             dataManager.replaceWebApp(currentDraft)
             ShortcutIconUtils.syncPinnedShortcutIntents(context, dataManager.activeWebsites)
