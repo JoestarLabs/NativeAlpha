@@ -335,6 +335,10 @@ public class WebViewActivity extends AppCompatActivity
 					WebView.setDataDirectorySuffix(SandboxManager.getDataDirectorySuffix(webapp));
 				}
 				SandboxManager.getInstance().registerCurrentProcessWebApp(webapp);
+				int currentSlot = WebViewLauncher.getSandboxSlotForClass(this.getClass());
+				if (currentSlot != Const.NO_CONTAINER) {
+					WebViewLauncher.recordLiveSandboxSlot(this, currentSlot, webapp.getID());
+				}
 			} catch (IllegalStateException e) {
 				Timber.e(e, "Failed to set data directory suffix");
 			}
