@@ -65,6 +65,12 @@ object WebViewLauncher {
                 (bootCount < 0 || bootCount == currentBootCount)
     }
 
+    private data class SlotSelection(
+        val slot: Int,
+        val needsProcessReset: Boolean = false,
+        val tasksToFinish: List<ActivityManager.AppTask> = emptyList(),
+    )
+
     private val SANDBOX_ACTIVITIES: Array<Class<out Activity>> =
         arrayOf(
             WebSandboxActivity0::class.java,
@@ -532,7 +538,7 @@ object WebViewLauncher {
             }
 
             val bootCount = currentBootCount(c)
-            val targetSlot =
+            val selection =
                 if (webapp.isUseContainer) {
                     selectSandboxSlot(
                         webapp = webapp,
@@ -544,8 +550,9 @@ object WebViewLauncher {
                         currentBootCount = bootCount,
                     )
                 } else {
-                    Const.NO_CONTAINER
+                    SlotSelection(Const.NO_CONTAINER)
                 }
+            val targetSlot = selection.slot
             if (webapp.isUseContainer && targetSlot == Const.NO_CONTAINER) {
                 return@withCrossProcessSlotLock false
             }
@@ -575,7 +582,15 @@ object WebViewLauncher {
                 runCatching { commit() }
             }
 
+            // Reset any evicted/reclaimed slot only after the reservation has committed durably,
+            // so a failed commit never kills a running PWA.
             if (activityManager != null) {
+                for (evictedTask in selection.tasksToFinish) {
+                    runCatching { evictedTask.finishAndRemoveTask() }
+                }
+                if (selection.needsProcessReset && targetSlot != Const.NO_CONTAINER && targetSlot != callerSlot) {
+                    ProcessUtils.killWebSandbox(targetSlot, activityManager)
+                }
                 cleanupStaleTasksForWebApp(webapp, intent, activityManager, callerTaskId)
             }
             try {
@@ -669,14 +684,16 @@ object WebViewLauncher {
         allowEviction: Boolean,
         slotOwners: MutableMap<Int, SlotRecord>,
         currentBootCount: Int,
-    ): Int {
+    ): SlotSelection {
         val preferredSlot = webapp.containerId
         if (activityManager == null) {
-            return if (preferredSlot != excludedSlot && preferredSlot in SANDBOX_ACTIVITIES.indices) {
-                preferredSlot
-            } else {
-                SANDBOX_ACTIVITIES.indices.firstOrNull { it != excludedSlot } ?: Const.NO_CONTAINER
-            }
+            val slot =
+                if (preferredSlot != excludedSlot && preferredSlot in SANDBOX_ACTIVITIES.indices) {
+                    preferredSlot
+                } else {
+                    SANDBOX_ACTIVITIES.indices.firstOrNull { it != excludedSlot } ?: Const.NO_CONTAINER
+                }
+            return SlotSelection(slot)
         }
 
         val nowMs = SystemClock.elapsedRealtime()
@@ -732,22 +749,20 @@ object WebViewLauncher {
         val ownedSlot = slotOwners.entries.firstOrNull { it.value.webappId == webapp.ID }?.key
         val warmInMemory = ownedSlot != null && lastSlotForWebApp[webapp.ID] == ownedSlot
         if (ownedSlot != null && ownedSlot in SANDBOX_ACTIVITIES.indices && ownedSlot !in unavailableSlots) {
-            if (!warmInMemory && ownedSlot in runningProcessSlots && ownedSlot != callerSlot) {
-                ProcessUtils.killWebSandbox(ownedSlot, activityManager)
-                slotOwners.remove(ownedSlot)
-            }
-            return ownedSlot
+            return SlotSelection(
+                slot = ownedSlot,
+                needsProcessReset = !warmInMemory && ownedSlot in runningProcessSlots && ownedSlot != callerSlot,
+            )
         }
 
         // Priority 1b: Fallback recovery from a surviving zero-activity task in appTasks.
         if (previousTaskSlot != Const.NO_CONTAINER && previousTaskSlot !in unavailableSlots) {
             val record = slotOwners[previousTaskSlot]
             if (record == null || record.webappId == webapp.ID) {
-                if (previousTaskSlot in runningProcessSlots && previousTaskSlot != callerSlot) {
-                    ProcessUtils.killWebSandbox(previousTaskSlot, activityManager)
-                    slotOwners.remove(previousTaskSlot)
-                }
-                return previousTaskSlot
+                return SlotSelection(
+                    slot = previousTaskSlot,
+                    needsProcessReset = previousTaskSlot in runningProcessSlots && previousTaskSlot != callerSlot,
+                )
             }
         }
 
@@ -755,25 +770,24 @@ object WebViewLauncher {
         if (preferredSlot in SANDBOX_ACTIVITIES.indices && preferredSlot !in unavailableSlots) {
             val record = slotOwners[preferredSlot]
             if (record == null || record.webappId == webapp.ID) {
-                if (preferredSlot in runningProcessSlots && preferredSlot != callerSlot) {
-                    ProcessUtils.killWebSandbox(preferredSlot, activityManager)
-                    slotOwners.remove(preferredSlot)
-                }
-                return preferredSlot
+                return SlotSelection(
+                    slot = preferredSlot,
+                    needsProcessReset = preferredSlot in runningProcessSlots && preferredSlot != callerSlot,
+                )
             }
         }
 
         // Priority 2a: Pick any completely idle and unclaimed sandbox slot first.
         for (slot in SANDBOX_ACTIVITIES.indices) {
             if (slot !in unavailableSlots && slot !in runningProcessSlots && !slotOwners.containsKey(slot)) {
-                return slot
+                return SlotSelection(slot)
             }
         }
 
         // Priority 2b: Pick any idle slot whose previous ownership is non-pending (abandoned/closed).
         for (slot in SANDBOX_ACTIVITIES.indices) {
             if (slot !in unavailableSlots && slot !in runningProcessSlots) {
-                return slot
+                return SlotSelection(slot)
             }
         }
 
@@ -789,14 +803,12 @@ object WebViewLauncher {
                     ?: Const.NO_CONTAINER
             }
         if (reclaimSlot != Const.NO_CONTAINER) {
-            ProcessUtils.killWebSandbox(reclaimSlot, activityManager)
-            slotOwners.remove(reclaimSlot)
-            return reclaimSlot
+            return SlotSelection(slot = reclaimSlot, needsProcessReset = true)
         }
 
         // Priority 4: All 16 sandbox slots are live or actively claimed by pending launches.
         if (!allowEviction) {
-            return Const.NO_CONTAINER
+            return SlotSelection(Const.NO_CONTAINER)
         }
         val evictSlot =
             lruLiveSlots.lastOrNull { it != excludedSlot && it != callerSlot && it !in pendingOtherSlots }
@@ -810,16 +822,15 @@ object WebViewLauncher {
                     SANDBOX_ACTIVITIES.indices.firstOrNull { it != excludedSlot && it != callerSlot }
                         ?: Const.NO_CONTAINER
                 }
-        if (evictSlot != Const.NO_CONTAINER && evictSlot != callerSlot) {
-            // Reset the evicted slot's live task and process before startActivity so the incoming
-            // webapp starts in a clean process instead of colliding and redirecting in a loop.
-            for (evictedTask in liveTasksBySlot[evictSlot].orEmpty()) {
-                runCatching { evictedTask.finishAndRemoveTask() }
-            }
-            ProcessUtils.killWebSandbox(evictSlot, activityManager)
-            slotOwners.remove(evictSlot)
+        return if (evictSlot != Const.NO_CONTAINER && evictSlot != callerSlot) {
+            SlotSelection(
+                slot = evictSlot,
+                needsProcessReset = true,
+                tasksToFinish = liveTasksBySlot[evictSlot].orEmpty(),
+            )
+        } else {
+            SlotSelection(evictSlot)
         }
-        return evictSlot
     }
 
     @JvmStatic

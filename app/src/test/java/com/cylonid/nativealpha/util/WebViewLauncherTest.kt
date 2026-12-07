@@ -787,4 +787,52 @@ class WebViewLauncherTest {
         assertNotNull(startedAfterUptimeReset)
         assertEquals(WebSandboxActivity15::class.java.name, startedAfterUptimeReset!!.component?.className)
     }
+
+    @Test
+    fun testFailedCommitDuringEvictionLeavesEvictedTaskAndProcessAlive() {
+        val am = context.getSystemService(ActivityManager::class.java)!!
+        val shadowAm = Shadows.shadowOf(am)
+        val shadowTasks = mutableListOf<ShadowLauncherTestAppTask>()
+        val tasks =
+            (0 until 16).map { slot ->
+                val otherApp =
+                    WebApp("https://app$slot.example", 100 + slot, slot).apply {
+                        isUseContainer = true
+                        containerId = slot
+                    }
+                val task = Shadow.newInstanceOf(ActivityManager.AppTask::class.java)
+                val shadowTask = Shadow.extract<ShadowLauncherTestAppTask>(task)
+                shadowTask.taskInfoValue =
+                    ActivityManager.RecentTaskInfo().apply {
+                        taskId = 1400 + slot
+                        numActivities = 1
+                        baseIntent = WebViewLauncher.createWebViewIntentForSlot(otherApp, slot, context)!!
+                    }
+                shadowTasks.add(shadowTask)
+                task
+            }
+        shadowAm.setAppTasks(tasks)
+        shadowAm.setProcesses(
+            (0 until 16).map { slot ->
+                ActivityManager.RunningAppProcessInfo("${context.packageName}:web_sandbox_$slot", 4200 + slot, emptyArray())
+            },
+        )
+
+        // Force commit() to fail by occupying sandbox_slots.state.tmp as a directory.
+        val blockingTmpDir = java.io.File(context.noBackupFilesDir, "sandbox_slots.state.tmp")
+        assertTrue(blockingTmpDir.mkdirs())
+        try {
+            val seventeenth =
+                WebApp("https://extra.example", 200, 16).apply {
+                    isUseContainer = true
+                    containerId = 2
+                }
+            assertFalse(WebViewLauncher.startWebViewEvictingExcludingSlot(seventeenth, 2, context))
+            assertFalse("Evicted LRU task must stay alive when commit fails", shadowTasks[15].finishedAndRemoved)
+            assertTrue("Evicted process must not be killed when commit fails", ShadowLauncherTestProcess.killedPids.isEmpty())
+            assertNull(Shadows.shadowOf(context as android.app.Application).nextStartedActivity)
+        } finally {
+            blockingTmpDir.deleteRecursively()
+        }
+    }
 }
