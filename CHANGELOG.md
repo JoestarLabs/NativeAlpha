@@ -1,5 +1,31 @@
 # Changelog
 
+## [1.6.9](https://github.com/JoestarLabs/NativeAlpha/compare/v1.6.8...v1.6.9) (2026-12-08)
+
+
+### Features
+
+* **launcher:** add dynamic sandbox slot allocation and safe task cleanup ([c9d82ea](https://github.com/JoestarLabs/NativeAlpha/commit/c9d82ea07e8e4fcb35c25197ac638421f3a6181e))
+* **sandbox:** expand sandbox pool to 16 slots and add ShortcutLauncherActivity trampoline ([f06d433](https://github.com/JoestarLabs/NativeAlpha/commit/f06d4332fbf833ee2f659f50a71ff4f8b08b0700))
+
+
+### Bug Fixes
+
+* **deps:** update androidx dependencies ([6f80b0a](https://github.com/JoestarLabs/NativeAlpha/commit/6f80b0acb103fbba288b2b682d1343f0f73cfd4a))
+* **sandbox:** defer evicted slot reset until reservation commit succeeds ([8f0001b](https://github.com/JoestarLabs/NativeAlpha/commit/8f0001b98826a9704c383df88bbd058a0605cef7))
+* **sandbox:** make slot registry atomic with pending claims and LRU saturated handoff ([b3592d2](https://github.com/JoestarLabs/NativeAlpha/commit/b3592d25da922939cacfa144abdc24844a64a4ba))
+* **sandbox:** reclaim cached slots, enforce biometric gate on mismatched resume, and restore/dedupe shortcuts ([15462fa](https://github.com/JoestarLabs/NativeAlpha/commit/15462fa57896c9edb6339872a1cf195c5bac5c06))
+* **sandbox:** reclaim orphan slots on restart, guard caller process, order delete/undo, and avoid legacy shortcut ID collisions ([8af6677](https://github.com/JoestarLabs/NativeAlpha/commit/8af66776c255fe97937faa6d9c3bf72afc1309c2))
+* **sandbox:** reset evicted slot process, guard registry writes after read failure, and expire pending claims on reboot ([407a0df](https://github.com/JoestarLabs/NativeAlpha/commit/407a0df3df256055a36fbc60f4c7eb11b3fbade7))
+* **sandbox:** serialize sandbox slot allocation across processes with persisted slot registry ([5fb4737](https://github.com/JoestarLabs/NativeAlpha/commit/5fb473739730b0ae849f61a3bfdc59b1ec1f3260))
+* **ui:** render bold markdown formatting in What's New sheet ([8fa42d4](https://github.com/JoestarLabs/NativeAlpha/commit/8fa42d43d8d2c60ef5b789688d7b31b090f2f6dd))
+* **webview:** route shortcuts via trampoline and self-heal stale or colliding launches ([#71](https://github.com/JoestarLabs/NativeAlpha/issues/71)) ([e54d6e9](https://github.com/JoestarLabs/NativeAlpha/commit/e54d6e9baff01715f140af201d669fd13045b84c))
+
+
+### Miscellaneous Chores
+
+* trigger release 1.6.9 ([3f714b4](https://github.com/JoestarLabs/NativeAlpha/commit/3f714b405876f7ce1fe75bc9ac7f3a3a29fae8ee))
+
 ## [1.6.8](https://github.com/JoestarLabs/NativeAlpha/compare/v1.6.7...v1.6.8) (2026-11-28)
 
 
