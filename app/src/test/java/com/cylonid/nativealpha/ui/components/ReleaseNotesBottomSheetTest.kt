@@ -65,4 +65,66 @@ class ReleaseNotesBottomSheetTest {
 
         assertTrue(dismissed)
     }
+
+    @Test
+    fun testParseReleaseNoteTextFormatsBoldSpansAndHandlesEdgeCases() {
+        val singleBold = parseReleaseNoteText("Fixed **sandbox crash** on launch")
+        org.junit.Assert
+            .assertEquals("Fixed sandbox crash on launch", singleBold.text)
+        org.junit.Assert
+            .assertEquals(1, singleBold.spanStyles.size)
+        org.junit.Assert.assertEquals(
+            androidx.compose.ui.text.font.FontWeight.Bold,
+            singleBold.spanStyles[0].item.fontWeight,
+        )
+        org.junit.Assert
+            .assertEquals(6, singleBold.spanStyles[0].start)
+        org.junit.Assert
+            .assertEquals(19, singleBold.spanStyles[0].end)
+
+        val multiBold = parseReleaseNoteText("**First** and **second** item")
+        org.junit.Assert
+            .assertEquals("First and second item", multiBold.text)
+        org.junit.Assert
+            .assertEquals(2, multiBold.spanStyles.size)
+
+        val unclosed = parseReleaseNoteText("Keep **unclosed marker literal")
+        org.junit.Assert
+            .assertEquals("Keep **unclosed marker literal", unclosed.text)
+        org.junit.Assert
+            .assertTrue(unclosed.spanStyles.isEmpty())
+
+        val plain = parseReleaseNoteText("No formatting here")
+        org.junit.Assert
+            .assertEquals("No formatting here", plain.text)
+        org.junit.Assert
+            .assertTrue(plain.spanStyles.isEmpty())
+    }
+
+    @Test
+    fun testReleaseNotesBottomSheetDisplaysStrippedBoldText() {
+        val testNotes =
+            ReleaseNotes(
+                versionName = "1.6.9",
+                releaseUrl = "https://github.com/JoestarLabs/NativeAlpha/releases/tag/v1.6.9",
+                sections =
+                    listOf(
+                        ReleaseNotesSection(
+                            title = "Bug Fixes",
+                            items = listOf("**sandbox:** fix launch crash"),
+                        ),
+                    ),
+            )
+
+        composeTestRule.setContent {
+            ReleaseNotesBottomSheet(
+                releaseNotes = testNotes,
+                onDismiss = {},
+            )
+        }
+
+        composeTestRule
+            .onNodeWithText("sandbox: fix launch crash")
+            .assertIsDisplayed()
+    }
 }

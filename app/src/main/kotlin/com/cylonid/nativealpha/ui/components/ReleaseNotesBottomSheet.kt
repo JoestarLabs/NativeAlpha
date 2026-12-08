@@ -31,12 +31,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.cylonid.nativealpha.BuildConfig
 import com.cylonid.nativealpha.R
@@ -296,12 +301,45 @@ private fun ReleaseNotesSectionView(
                                 },
                             ),
                 )
+                val formattedItem = remember(item) { parseReleaseNoteText(item) }
                 Text(
-                    text = item,
+                    text = formattedItem,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
             }
+        }
+    }
+}
+
+internal fun parseReleaseNoteText(text: String): AnnotatedString {
+    if (!text.contains("**")) {
+        return AnnotatedString(text)
+    }
+    return buildAnnotatedString {
+        var index = 0
+        while (index < text.length) {
+            val start = text.indexOf("**", index)
+            if (start == -1) {
+                append(text.substring(index))
+                break
+            }
+            val end = text.indexOf("**", start + 2)
+            if (end == -1) {
+                append(text.substring(index))
+                break
+            }
+            if (start > index) {
+                append(text.substring(index, start))
+            }
+            if (end > start + 2) {
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                    append(text.substring(start + 2, end))
+                }
+            } else {
+                append("****")
+            }
+            index = end + 2
         }
     }
 }
