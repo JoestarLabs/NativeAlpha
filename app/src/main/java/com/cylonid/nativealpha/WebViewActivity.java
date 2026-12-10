@@ -1050,18 +1050,7 @@ public class WebViewActivity extends AppCompatActivity
 			builder.setMessage(getString(R.string.no_https_dialog_msg));
 			builder.setIcon(android.R.drawable.ic_dialog_alert);
 			builder.setPositiveButton(getString(R.string.no_https_dialog_accept), (dialog, id) -> {
-				webApp.setAllowHttp(true);
-				webApp.setOverrideGlobalSettings(true);
-				WebApp stored = DataManager.getInstance().getWebAppIgnoringGlobalOverride(webappID, true);
-				if (stored != null) {
-					stored.setAllowHttp(true);
-					stored.setOverrideGlobalSettings(true);
-				}
-				if (webapp != null) {
-					webapp.setAllowHttp(true);
-					webapp.setOverrideGlobalSettings(true);
-				}
-				DataManager.getInstance().saveWebAppData();
+				persistHttpAllowance(webApp);
 				view.loadUrl(url, CUSTOM_HEADERS);
 			});
 			builder.setNegativeButton(getString(android.R.string.cancel), (dialog, id) -> finish());
@@ -1071,6 +1060,16 @@ public class WebViewActivity extends AppCompatActivity
 		} else
 			view.loadUrl(url, CUSTOM_HEADERS);
 
+	}
+
+	void persistHttpAllowance(@NonNull WebApp effectiveWebApp) {
+		effectiveWebApp.setAllowHttp(true);
+		effectiveWebApp.setOverrideGlobalSettings(true);
+		DataManager.getInstance().replaceWebApp(effectiveWebApp);
+		if (webapp != null && webapp != effectiveWebApp) {
+			webapp.copySettings(effectiveWebApp);
+			webapp.setOverrideGlobalSettings(true);
+		}
 	}
 	private void hideSystemBars() {
 		WindowCompat.setDecorFitsSystemWindows(getWindow(), false);

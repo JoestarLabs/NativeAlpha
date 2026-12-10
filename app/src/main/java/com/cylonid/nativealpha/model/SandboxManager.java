@@ -95,20 +95,6 @@ public class SandboxManager {
 		return changed;
 	}
 
-	public boolean isContainerIdInUseByOtherApp(int candidateId, int excludeWebAppId) {
-		if (!isValidSandboxId(candidateId)) {
-			return false;
-		}
-		DataManager dm = DataManager.getInstance();
-		for (WebApp w : dm.getWebsites()) {
-			if (w != null && w.getID() != excludeWebAppId && w.isActiveEntry() && dm.isEffectivelySandboxed(w)
-					&& w.getContainerId() == candidateId) {
-				return true;
-			}
-		}
-		return false;
-	}
-
 	public static boolean isValidSandboxId(int sandboxId) {
 		return sandboxId >= 0 && sandboxId < NUM_OF_SANDBOXES;
 	}
