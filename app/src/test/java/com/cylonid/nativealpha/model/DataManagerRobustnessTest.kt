@@ -267,4 +267,38 @@ class DataManagerRobustnessTest {
         assertTrue(SandboxManager.isValidSandboxId(resolved.containerId))
         assertEquals(resolved.containerId, dataManager.websites[0].containerId)
     }
+
+    @Test
+    fun testGetWebAppDoesNotOverwriteUnrelatedPersistedEditsOnLazyContainerResolution() {
+        dataManager.websites.clear()
+        val appA =
+            WebApp("https://a.example", 0, 0).apply {
+                title = "Old A"
+                isOverrideGlobalSettings = false
+                containerId = Const.NO_CONTAINER
+            }
+        val appC =
+            WebApp("https://c.example", 1, 1).apply {
+                title = "Edited C"
+                isOverrideGlobalSettings = true
+                isUseAdblock = true
+            }
+        dataManager.websites.addAll(listOf(appA, appC))
+        dataManager.saveWebAppData()
+
+        // Simulate stale in-memory list in another process where C still has old title/adblock=false.
+        dataManager.websites[1].title = "Stale C"
+        dataManager.websites[1].isUseAdblock = false
+        dataManager.settings.globalWebApp.isUseContainer = true
+
+        val resolvedA = dataManager.getWebApp(0)!!
+        assertTrue(resolvedA.isUseContainer)
+        assertTrue(SandboxManager.isValidSandboxId(resolvedA.containerId))
+
+        // Reloading from SharedPreferences must still retain "Edited C" (never overwritten by stale save).
+        dataManager.loadAppData()
+        assertEquals("Edited C", dataManager.websites[1].title)
+        assertTrue(dataManager.websites[1].isUseAdblock)
+        dataManager.settings.globalWebApp.isUseContainer = false
+    }
 }

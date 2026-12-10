@@ -570,10 +570,11 @@ public class WebViewActivity extends AppCompatActivity
 									if (predecessor != null && predecessor.getID() != webappID) {
 										WebApp effectivePredecessor = DataManager.getInstance()
 												.getWebApp(predecessor.getID());
-										WebViewLauncher.startWebView(
+										if (WebViewLauncher.tryStartWebView(
 												effectivePredecessor != null ? effectivePredecessor : predecessor,
-												WebViewActivity.this);
-										finish();
+												WebViewActivity.this)) {
+											finish();
+										}
 									}
 								} else if (DataManager.getInstance().getSettings().isTwoFingerMultitouch()) {
 									if (wv.canGoForward())
@@ -586,10 +587,11 @@ public class WebViewActivity extends AppCompatActivity
 									if (successor != null && successor.getID() != webappID) {
 										WebApp effectiveSuccessor = DataManager.getInstance()
 												.getWebApp(successor.getID());
-										WebViewLauncher.startWebView(
+										if (WebViewLauncher.tryStartWebView(
 												effectiveSuccessor != null ? effectiveSuccessor : successor,
-												WebViewActivity.this);
-										finish();
+												WebViewActivity.this)) {
+											finish();
+										}
 									}
 								} else if (DataManager.getInstance().getSettings().isTwoFingerMultitouch())
 									handleBackPressed();

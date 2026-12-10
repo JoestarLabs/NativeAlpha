@@ -238,6 +238,9 @@ public class DataManager {
 			assertGlobalWebappData();
 			if (oldDataFormat != DataVersionConverter.getDataFormat(currentDataFormattedJson))
 				this.saveGlobalSettings();
+			if (!unreadableWebsiteData) {
+				ensureContainerIdsForGlobalSandbox();
+			}
 		}
 
 	}
@@ -344,8 +347,10 @@ public class DataManager {
 				if (settings != null && settings.getGlobalWebApp() != null
 						&& settings.getGlobalWebApp().isUseContainer()
 						&& !SandboxManager.isValidSandboxId(stored.getContainerId())) {
+					// Assign in-memory only; authoritative persistence happens in the main process
+					// (loadAppData, addWebApp, and saveSettings) so a sandbox process never
+					// overwrites newer edits with a stale app list.
 					stored.setContainerId(SandboxManager.getInstance().calculateNextFreeContainerId());
-					saveWebAppData();
 				}
 				WebApp effective = stored.deepCopy();
 				effective.copySettings(settings.getGlobalWebApp());
