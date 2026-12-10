@@ -344,6 +344,11 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+        <provider
+            android:name="com.cylonid.nativealpha.model.WebAppDataProvider"
+            android:authorities="${applicationId}.dataprovider"
+            android:exported="false" />
+
         <meta-data android:name="com.samsung.android.keepalive.density" android:value="true"/>
         <meta-data android:name="com.samsung.android.multidisplay.keep_process_alive" android:value="true"/>
         <!--        https://developer.samsung.com/samsung-dex/modify-optimizing.html-->

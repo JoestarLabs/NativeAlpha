@@ -651,7 +651,7 @@ class WebViewActivityLifecycleAndUaTest {
         val activity = controller.get()
         val effectiveWebApp = dm.getWebApp(0)
 
-        activity.persistHttpAllowance(effectiveWebApp)
+        assertTrue(activity.persistHttpAllowance(effectiveWebApp))
 
         val storedAfter = dm.getWebAppIgnoringGlobalOverride(0, true)
         assertNotNull(storedAfter)
@@ -698,7 +698,7 @@ class WebViewActivityLifecycleAndUaTest {
         dm.websites[0].isActiveEntry = false
         dm.saveWebAppData()
 
-        activity.persistHttpAllowance(snapshotBeforeDelete)
+        assertFalse(activity.persistHttpAllowance(snapshotBeforeDelete))
 
         dm.loadAppData()
         val storedAfter = dm.getWebAppIgnoringGlobalOverride(0, true)
@@ -708,5 +708,83 @@ class WebViewActivityLifecycleAndUaTest {
         dm.settings.globalWebApp.isUseContainer = false
         dm.saveGlobalSettings()
         controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun testWebAppDataProviderEnableAllowHttpUpdatesActiveAppAndSkipsDeletedApp() {
+        val dm = DataManager.getInstance()
+        dm.settings.globalWebApp.isUseContainer = true
+        dm.websites.clear()
+        dm.websites.add(
+            WebApp("https://active.example", 0, Const.getDefaultAdBlockConfig()).apply {
+                title = "Active App"
+                isOverrideGlobalSettings = false
+                isUseContainer = false
+                isAllowHttp = false
+                containerId = 4
+            },
+        )
+        dm.websites.add(
+            WebApp("https://deleted.example", 1, Const.getDefaultAdBlockConfig()).apply {
+                title = "Deleted App"
+                isOverrideGlobalSettings = false
+                isUseContainer = false
+                isAllowHttp = false
+                isActiveEntry = false
+                containerId = 5
+            },
+        )
+        dm.saveGlobalSettings()
+        dm.saveWebAppData()
+
+        Robolectric
+            .buildContentProvider(com.cylonid.nativealpha.model.WebAppDataProvider::class.java)
+            .create("${context.packageName}.dataprovider")
+
+        val activeResult =
+            context.contentResolver.call(
+                com.cylonid.nativealpha.model.WebAppDataProvider
+                    .getContentUri(context),
+                com.cylonid.nativealpha.model.WebAppDataProvider.METHOD_ENABLE_ALLOW_HTTP,
+                "0",
+                null,
+            )
+        assertNotNull(activeResult)
+        assertTrue(
+            activeResult!!.getBoolean(
+                com.cylonid.nativealpha.model.WebAppDataProvider.KEY_PERSISTED,
+                false,
+            ),
+        )
+
+        val deletedResult =
+            context.contentResolver.call(
+                com.cylonid.nativealpha.model.WebAppDataProvider
+                    .getContentUri(context),
+                com.cylonid.nativealpha.model.WebAppDataProvider.METHOD_ENABLE_ALLOW_HTTP,
+                "1",
+                null,
+            )
+        assertNotNull(deletedResult)
+        assertFalse(
+            deletedResult!!.getBoolean(
+                com.cylonid.nativealpha.model.WebAppDataProvider.KEY_PERSISTED,
+                true,
+            ),
+        )
+
+        dm.loadAppData()
+        val activeStored = dm.getWebAppIgnoringGlobalOverride(0, true)
+        assertTrue(activeStored.isAllowHttp)
+        assertTrue(activeStored.isOverrideGlobalSettings)
+        assertTrue(activeStored.isUseContainer)
+        assertEquals(4, activeStored.containerId)
+
+        val deletedStored = dm.getWebAppIgnoringGlobalOverride(1, true)
+        assertFalse(deletedStored.isActiveEntry)
+        assertFalse(deletedStored.isAllowHttp)
+
+        dm.settings.globalWebApp.isUseContainer = false
+        dm.saveGlobalSettings()
     }
 }
