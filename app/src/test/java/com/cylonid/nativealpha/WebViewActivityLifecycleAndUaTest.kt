@@ -672,4 +672,41 @@ class WebViewActivityLifecycleAndUaTest {
         dm.saveGlobalSettings()
         controller.pause().stop().destroy()
     }
+
+    @Test
+    fun testPersistHttpAllowanceDoesNotReactivateDeletedApp() {
+        val dm = DataManager.getInstance()
+        dm.settings.globalWebApp.isUseContainer = true
+        dm.websites.clear()
+        dm.websites.add(
+            WebApp("https://example.com", 0, Const.getDefaultAdBlockConfig()).apply {
+                title = "Deleted App"
+                isOverrideGlobalSettings = false
+                isUseContainer = false
+                isAllowHttp = false
+                containerId = 3
+            },
+        )
+        dm.saveGlobalSettings()
+        dm.saveWebAppData()
+
+        val controller = buildStartedActivity()
+        val activity = controller.get()
+        val snapshotBeforeDelete = dm.getWebApp(0)
+
+        // Simulate deleting the app in the launcher while the HTTP dialog is open
+        dm.websites[0].isActiveEntry = false
+        dm.saveWebAppData()
+
+        activity.persistHttpAllowance(snapshotBeforeDelete)
+
+        dm.loadAppData()
+        val storedAfter = dm.getWebAppIgnoringGlobalOverride(0, true)
+        assertNotNull(storedAfter)
+        assertFalse(storedAfter.isActiveEntry)
+
+        dm.settings.globalWebApp.isUseContainer = false
+        dm.saveGlobalSettings()
+        controller.pause().stop().destroy()
+    }
 }
