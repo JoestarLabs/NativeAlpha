@@ -198,4 +198,73 @@ class DataManagerRobustnessTest {
         assertTrue(dataManager.settings.isClearCache)
         assertEquals(1, dataManager.settings.themeId)
     }
+
+    @Test
+    fun testGlobalSandboxResolvesContainerIdsAndPreservesPerAppOverrideAndCookies() {
+        dataManager.websites.clear()
+        val inheritingA =
+            WebApp("https://alpha.example", 0, 0).apply {
+                isOverrideGlobalSettings = false
+                isUseContainer = false
+                containerId = Const.NO_CONTAINER
+            }
+        val inheritingB =
+            WebApp("https://beta.example", 1, 1).apply {
+                isOverrideGlobalSettings = false
+                isUseContainer = false
+                containerId = Const.NO_CONTAINER
+            }
+        val overridingPlain =
+            WebApp("https://plain.example", 2, 2).apply {
+                isOverrideGlobalSettings = true
+                isUseContainer = false
+                containerId = Const.NO_CONTAINER
+            }
+        dataManager.websites.addAll(listOf(inheritingA, inheritingB, overridingPlain))
+
+        dataManager.settings.globalWebApp.isUseContainer = true
+        dataManager.settings.globalWebApp.containerId = Const.NO_CONTAINER
+        assertTrue(dataManager.ensureContainerIdsForGlobalSandbox())
+
+        val resolvedA = dataManager.getWebApp(0)!!
+        val resolvedB = dataManager.getWebApp(1)!!
+        val resolvedPlain = dataManager.getWebApp(2)!!
+
+        assertTrue(resolvedA.isUseContainer)
+        assertTrue(resolvedB.isUseContainer)
+        assertTrue(SandboxManager.isValidSandboxId(resolvedA.containerId))
+        assertTrue(SandboxManager.isValidSandboxId(resolvedB.containerId))
+        assertTrue(resolvedA.containerId != resolvedB.containerId)
+        assertFalse(resolvedPlain.isUseContainer)
+        assertEquals(Const.NO_CONTAINER, resolvedPlain.containerId)
+        assertEquals(Const.NO_CONTAINER, dataManager.settings.globalWebApp.containerId)
+
+        // Toggling global sandbox off and back on must preserve each app's original containerId.
+        val originalContainerA = resolvedA.containerId
+        dataManager.settings.globalWebApp.isUseContainer = false
+        assertFalse(dataManager.getWebApp(0)!!.isUseContainer)
+
+        dataManager.settings.globalWebApp.isUseContainer = true
+        val reenabledA = dataManager.getWebApp(0)!!
+        assertTrue(reenabledA.isUseContainer)
+        assertEquals(originalContainerA, reenabledA.containerId)
+    }
+
+    @Test
+    fun testGetWebAppLazilyAssignsContainerIdWhenGlobalSandboxEnabledForUnassignedApp() {
+        dataManager.websites.clear()
+        val unassigned =
+            WebApp("https://lazy.example", 0, 0).apply {
+                isOverrideGlobalSettings = false
+                isUseContainer = false
+                containerId = Const.NO_CONTAINER
+            }
+        dataManager.websites.add(unassigned)
+        dataManager.settings.globalWebApp.isUseContainer = true
+
+        val resolved = dataManager.getWebApp(0)!!
+        assertTrue(resolved.isUseContainer)
+        assertTrue(SandboxManager.isValidSandboxId(resolved.containerId))
+        assertEquals(resolved.containerId, dataManager.websites[0].containerId)
+    }
 }

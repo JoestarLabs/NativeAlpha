@@ -109,6 +109,7 @@ data class WebApp(
         isShowExpertSettings = other.isShowExpertSettings
         isSafeBrowsing = other.isSafeBrowsing
         isBlockThirdPartyRequests = other.isBlockThirdPartyRequests
+        isUseContainer = other.isUseContainer
         isDrmAllowed = other.isDrmAllowed
         isShowFullscreen = other.isShowFullscreen
         isKeepAwake = other.isKeepAwake

@@ -169,4 +169,21 @@ class WebAppListViewModelTest {
         val shortcut = scManager.pinnedShortcuts.first { it.id == "webapp_${target.ID}" }
         assertTrue("Pinned shortcut should be re-enabled after undoDelete", shortcut.isEnabled)
     }
+
+    @Test
+    fun testAddWebAppAssignsContainerIdWhenGlobalSandboxEnabled() {
+        dataManager.settings.globalWebApp.isUseContainer = false
+        val plainApp = viewModel.addWebApp("plain.example")
+        assertEquals(com.cylonid.nativealpha.util.Const.NO_CONTAINER, plainApp.containerId)
+
+        dataManager.settings.globalWebApp.isUseContainer = true
+        val sandboxedApp = viewModel.addWebApp("sandboxed.example")
+        assertFalse(sandboxedApp.isOverrideGlobalSettings)
+        assertTrue(
+            com.cylonid.nativealpha.model.SandboxManager
+                .isValidSandboxId(sandboxedApp.containerId),
+        )
+        assertTrue(dataManager.getWebApp(sandboxedApp.ID)!!.isUseContainer)
+        dataManager.settings.globalWebApp.isUseContainer = false
+    }
 }

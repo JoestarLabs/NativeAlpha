@@ -174,4 +174,22 @@ class SandboxManagerTest {
         assertFalse(sandboxManager.deduplicateAssignedContainers(websites))
         assertEquals(2, ninth.containerId)
     }
+
+    @Test
+    fun testCalculateNextFreeContainerIdSkipsGloballySandboxedApps() {
+        val dm = DataManager.getInstance()
+        dm.websites.clear()
+        dm.settings.globalWebApp.isUseContainer = true
+        dm.websites.add(
+            WebApp("https://global-app.example", 0, 0).apply {
+                isOverrideGlobalSettings = false
+                isUseContainer = false
+                containerId = 0
+            },
+        )
+
+        sandboxManager.nextContainer = 0
+        assertEquals(1, sandboxManager.calculateNextFreeContainerId())
+        dm.settings.globalWebApp.isUseContainer = false
+    }
 }

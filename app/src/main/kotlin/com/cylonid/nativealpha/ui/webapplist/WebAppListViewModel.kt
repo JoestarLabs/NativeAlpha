@@ -186,6 +186,12 @@ class WebAppListViewModel(
                 dataManager.incrementedOrder,
             )
         newSite.applySettingsForNewWebApp()
+        if (dataManager.settings.globalWebApp.isUseContainer) {
+            newSite.containerId =
+                com.cylonid.nativealpha.model.SandboxManager
+                    .getInstance()
+                    .calculateNextFreeContainerId()
+        }
         dataManager.addWebsite(newSite)
 
         val appContext = context?.applicationContext

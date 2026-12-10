@@ -210,4 +210,30 @@ class DebugInfoFormatterTest {
         assertFalse(formatted.contains("SecretAmazon"))
         assertFalse(formatted.contains("PrivateGitHub"))
     }
+
+    @Test
+    fun testCollectCountsGloballySandboxedWebApps() {
+        val dm = DataManager.getInstance()
+        dm.settings.globalWebApp.isUseContainer = true
+
+        dm.websites.add(
+            WebApp("https://inheriting.example", 0, 0).apply {
+                isOverrideGlobalSettings = false
+                isUseContainer = false
+                isActiveEntry = true
+            },
+        )
+        dm.websites.add(
+            WebApp("https://overriding-plain.example", 1, 1).apply {
+                isOverrideGlobalSettings = true
+                isUseContainer = false
+                isActiveEntry = true
+            },
+        )
+
+        val info = DebugInfoFormatter.collect(context) { null }
+        assertEquals(2, info.activeWebAppCount)
+        assertEquals(1, info.sandboxedWebAppCount)
+        dm.settings.globalWebApp.isUseContainer = false
+    }
 }

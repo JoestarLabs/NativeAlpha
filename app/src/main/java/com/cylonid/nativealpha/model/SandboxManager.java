@@ -37,8 +37,10 @@ public class SandboxManager {
 			next_container = 0;
 		}
 		boolean[] used = new boolean[NUM_OF_SANDBOXES];
-		for (WebApp w : DataManager.getInstance().getWebsites()) {
-			if (w != null && w.isActiveEntry() && w.isUseContainer() && isValidSandboxId(w.getContainerId())) {
+		DataManager dm = DataManager.getInstance();
+		for (WebApp w : dm.getWebsites()) {
+			if (w != null && w.isActiveEntry() && dm.isEffectivelySandboxed(w)
+					&& isValidSandboxId(w.getContainerId())) {
 				used[w.getContainerId()] = true;
 			}
 		}
