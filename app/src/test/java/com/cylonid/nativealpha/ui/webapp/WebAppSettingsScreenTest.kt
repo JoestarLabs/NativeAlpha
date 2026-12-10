@@ -225,12 +225,17 @@ class WebAppSettingsScreenTest {
         )
         dm.saveWebAppData()
 
+        val viewModel = WebAppSettingsViewModel()
+        val showScreen = androidx.compose.runtime.mutableStateOf(true)
         composeTestRule.setContent {
             NativeAlphaTheme {
-                WebAppSettingsScreen(
-                    webappId = testWebAppId,
-                    onNavigateBack = {},
-                )
+                if (showScreen.value) {
+                    WebAppSettingsScreen(
+                        webappId = testWebAppId,
+                        onNavigateBack = {},
+                        viewModel = viewModel,
+                    )
+                }
             }
         }
 
@@ -246,6 +251,11 @@ class WebAppSettingsScreenTest {
         sandboxToggle.performClick()
         sandboxToggle.assertIsOn()
 
+        composeTestRule.waitForIdle()
+        assertEquals(true, viewModel.draftWebApp?.isUseContainer)
+        assertEquals(8, viewModel.draftWebApp?.containerId)
+
+        showScreen.value = false
         composeTestRule.waitForIdle()
         assertEquals(8, dm.websites[0].containerId)
         dm.settings.globalWebApp.isUseContainer = false

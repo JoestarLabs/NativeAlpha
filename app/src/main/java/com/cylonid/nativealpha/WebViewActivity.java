@@ -1063,9 +1063,17 @@ public class WebViewActivity extends AppCompatActivity
 	}
 
 	void persistHttpAllowance(@NonNull WebApp effectiveWebApp) {
+		WebApp stored = DataManager.getInstance().getWebAppIgnoringGlobalOverride(webappID, true);
+		if (stored != null && stored.isActiveEntry()) {
+			if (!stored.isOverrideGlobalSettings()) {
+				stored.copySettings(effectiveWebApp);
+			}
+			stored.setAllowHttp(true);
+			stored.setOverrideGlobalSettings(true);
+			DataManager.getInstance().saveWebAppData();
+		}
 		effectiveWebApp.setAllowHttp(true);
 		effectiveWebApp.setOverrideGlobalSettings(true);
-		DataManager.getInstance().replaceWebApp(effectiveWebApp);
 		if (webapp != null && webapp != effectiveWebApp) {
 			webapp.copySettings(effectiveWebApp);
 			webapp.setOverrideGlobalSettings(true);
