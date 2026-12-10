@@ -91,7 +91,7 @@ object DebugInfoFormatter {
             dynamicColor = settings?.isDynamicColor ?: false,
             ignoringBatteryOptimizations = ignoringBattery,
             activeWebAppCount = activeApps.size,
-            sandboxedWebAppCount = activeApps.count { it.isUseContainer },
+            sandboxedWebAppCount = activeApps.count { dataManager.isEffectivelySandboxed(it) },
             globalAdblockEnabled = settings?.globalWebApp?.isUseAdblock ?: false,
             globalBiometricEnabled = settings?.globalWebApp?.isBiometricProtection ?: false,
         )

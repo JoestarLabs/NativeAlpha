@@ -146,9 +146,14 @@ fun WebAppSettingsScreen(
                 ProcessUtils.closeAllWebAppsAndProcesses(activityManager)
                 WebViewLauncher.clearAllSandboxSlotOwners(context)
             }
+            currentDraft.containerId = Const.NO_CONTAINER
             dataManager.settings.globalWebApp = currentDraft
             dataManager.settings.isUseBuiltinPdfViewer = currentDraft.isUseBuiltinPdfViewer
             dataManager.saveGlobalSettings()
+            if (currentDraft.isUseContainer) {
+                dataManager.ensureContainerIdsForGlobalSandbox()
+            }
+            ShortcutIconUtils.syncPinnedShortcutIntents(context, dataManager.activeWebsites)
         } else {
             if (activityManager != null) {
                 val candidateSlots = mutableSetOf<Int>()
@@ -787,25 +792,22 @@ fun WebAppSettingsScreen(
                 )
 
                 if (webapp.isShowExpertSettings) {
-                    if (!isGlobalWebApp) {
-                        SettingsSwitchItem(
-                            title = stringResource(R.string.enable_sandbox),
-                            checked = webapp.isUseContainer,
-                            icon = Icons.Rounded.Layers,
-                            enabled = isSettingsEnabled,
-                            onCheckedChange = { isChecked ->
-                                updateWebApp {
-                                    isUseContainer = isChecked
-                                    containerId =
-                                        if (isChecked) {
-                                            SandboxManager.getInstance().calculateNextFreeContainerId()
-                                        } else {
-                                            Const.NO_CONTAINER
-                                        }
+                    SettingsSwitchItem(
+                        title = stringResource(R.string.enable_sandbox),
+                        checked = webapp.isUseContainer,
+                        icon = Icons.Rounded.Layers,
+                        enabled = isSettingsEnabled,
+                        onCheckedChange = { isChecked ->
+                            updateWebApp {
+                                isUseContainer = isChecked
+                                if (isGlobalWebApp) {
+                                    containerId = Const.NO_CONTAINER
+                                } else if (isChecked && !SandboxManager.isValidSandboxId(containerId)) {
+                                    containerId = SandboxManager.getInstance().calculateNextFreeContainerId()
                                 }
-                            },
-                        )
-                    }
+                            }
+                        },
+                    )
 
                     SettingsSwitchItem(
                         title = stringResource(R.string.use_custom_user_agent),

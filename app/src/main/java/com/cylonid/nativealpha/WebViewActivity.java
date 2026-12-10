@@ -568,7 +568,11 @@ public class WebViewActivity extends AppCompatActivity
 										&& DataManager.getInstance().getSettings().isThreeFingerMultitouch()) {
 									WebApp predecessor = DataManager.getInstance().getPredecessor(webappID);
 									if (predecessor != null && predecessor.getID() != webappID) {
-										WebViewLauncher.startWebView(predecessor, WebViewActivity.this);
+										WebApp effectivePredecessor = DataManager.getInstance()
+												.getWebApp(predecessor.getID());
+										WebViewLauncher.startWebView(
+												effectivePredecessor != null ? effectivePredecessor : predecessor,
+												WebViewActivity.this);
 										finish();
 									}
 								} else if (DataManager.getInstance().getSettings().isTwoFingerMultitouch()) {
@@ -580,7 +584,11 @@ public class WebViewActivity extends AppCompatActivity
 										&& DataManager.getInstance().getSettings().isThreeFingerMultitouch()) {
 									WebApp successor = DataManager.getInstance().getSuccessor(webappID);
 									if (successor != null && successor.getID() != webappID) {
-										WebViewLauncher.startWebView(successor, WebViewActivity.this);
+										WebApp effectiveSuccessor = DataManager.getInstance()
+												.getWebApp(successor.getID());
+										WebViewLauncher.startWebView(
+												effectiveSuccessor != null ? effectiveSuccessor : successor,
+												WebViewActivity.this);
 										finish();
 									}
 								} else if (DataManager.getInstance().getSettings().isTwoFingerMultitouch())

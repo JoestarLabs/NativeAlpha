@@ -293,6 +293,37 @@ public class DataManager {
 		return active_webapps;
 	}
 
+	public boolean isEffectivelySandboxed(WebApp webapp) {
+		if (webapp == null) {
+			return false;
+		}
+		if (webapp.isOverrideGlobalSettings()) {
+			return webapp.isUseContainer();
+		}
+		return settings != null && settings.getGlobalWebApp() != null && settings.getGlobalWebApp().isUseContainer();
+	}
+
+	public boolean ensureContainerIdsForGlobalSandbox() {
+		if (settings == null || settings.getGlobalWebApp() == null || !settings.getGlobalWebApp().isUseContainer()) {
+			return false;
+		}
+		if (websites == null) {
+			return false;
+		}
+		boolean changed = false;
+		for (WebApp w : websites) {
+			if (w != null && w.isActiveEntry() && !w.isOverrideGlobalSettings()
+					&& !SandboxManager.isValidSandboxId(w.getContainerId())) {
+				w.setContainerId(SandboxManager.getInstance().calculateNextFreeContainerId());
+				changed = true;
+			}
+		}
+		if (changed) {
+			saveWebAppData();
+		}
+		return changed;
+	}
+
 	public WebApp getWebApp(int i) {
 		return getWebAppIgnoringGlobalOverride(i, false);
 	}
@@ -310,6 +341,12 @@ public class DataManager {
 				return null;
 			}
 			if (!stored.isOverrideGlobalSettings() && !ignoreOverride) {
+				if (settings != null && settings.getGlobalWebApp() != null
+						&& settings.getGlobalWebApp().isUseContainer()
+						&& !SandboxManager.isValidSandboxId(stored.getContainerId())) {
+					stored.setContainerId(SandboxManager.getInstance().calculateNextFreeContainerId());
+					saveWebAppData();
+				}
 				WebApp effective = stored.deepCopy();
 				effective.copySettings(settings.getGlobalWebApp());
 				return effective;

@@ -74,7 +74,8 @@ class MainActivity : AppCompatActivity() {
                         startActivity(Intent(this, AboutActivity::class.java))
                     },
                     onOpenWebApp = { webApp ->
-                        WebViewLauncher.startWebView(webApp, this)
+                        val effectiveWebApp = DataManager.getInstance().getWebApp(webApp.ID) ?: webApp
+                        WebViewLauncher.startWebView(effectiveWebApp, this)
                     },
                     onOpenWebAppSettings = { webApp ->
                         val intent =
