@@ -629,4 +629,47 @@ class WebViewActivityLifecycleAndUaTest {
         assertTrue(SandboxManager.getInstance().isCurrentProcessInitializedFor(linkedin))
         controller.destroy()
     }
+
+    @Test
+    fun testPersistHttpAllowancePreservesGlobalSandboxAndContainerId() {
+        val dm = DataManager.getInstance()
+        dm.settings.globalWebApp.isUseContainer = true
+        dm.websites.clear()
+        dm.websites.add(
+            WebApp("https://example.com", 0, Const.getDefaultAdBlockConfig()).apply {
+                title = "Globally Sandboxed App"
+                isOverrideGlobalSettings = false
+                isUseContainer = false
+                isAllowHttp = false
+                containerId = 3
+            },
+        )
+        dm.saveGlobalSettings()
+        dm.saveWebAppData()
+
+        val controller = buildStartedActivity()
+        val activity = controller.get()
+        val effectiveWebApp = dm.getWebApp(0)
+
+        activity.persistHttpAllowance(effectiveWebApp)
+
+        val storedAfter = dm.getWebAppIgnoringGlobalOverride(0, true)
+        assertNotNull(storedAfter)
+        assertTrue(storedAfter.isAllowHttp)
+        assertTrue(storedAfter.isOverrideGlobalSettings)
+        assertTrue(storedAfter.isUseContainer)
+        assertEquals(3, storedAfter.containerId)
+
+        dm.loadAppData()
+        val reloaded = dm.getWebApp(0)
+        assertNotNull(reloaded)
+        assertTrue(reloaded.isAllowHttp)
+        assertTrue(reloaded.isOverrideGlobalSettings)
+        assertTrue(reloaded.isUseContainer)
+        assertEquals(3, reloaded.containerId)
+
+        dm.settings.globalWebApp.isUseContainer = false
+        dm.saveGlobalSettings()
+        controller.pause().stop().destroy()
+    }
 }

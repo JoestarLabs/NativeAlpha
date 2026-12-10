@@ -16,6 +16,7 @@ import com.cylonid.nativealpha.model.DataManager
 import com.cylonid.nativealpha.model.WebApp
 import com.cylonid.nativealpha.ui.theme.NativeAlphaTheme
 import com.cylonid.nativealpha.util.Const
+import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -202,5 +203,51 @@ class WebAppSettingsScreenTest {
         forceDarkToggle.performClick()
         forceDarkToggle.assertIsOff()
         systemDarkOnlyToggle.assertIsOff()
+    }
+
+    @Test
+    fun testEnablingOverrideAndTogglingSandboxRetainsSharedContainerId() {
+        val dm = DataManager.getInstance()
+        dm.settings.globalWebApp.isUseContainer = true
+        val appA =
+            dm.websites[0].apply {
+                isOverrideGlobalSettings = false
+                isUseContainer = false
+                isShowExpertSettings = true
+                containerId = 8
+            }
+        dm.websites.add(
+            WebApp("https://other.example.com", 1, Const.getDefaultAdBlockConfig()).apply {
+                isOverrideGlobalSettings = true
+                isUseContainer = true
+                containerId = 8
+            },
+        )
+        dm.saveWebAppData()
+
+        composeTestRule.setContent {
+            NativeAlphaTheme {
+                WebAppSettingsScreen(
+                    webappId = testWebAppId,
+                    onNavigateBack = {},
+                )
+            }
+        }
+
+        val overrideStr = context.getString(R.string.override_global_settings)
+        val sandboxStr = context.getString(R.string.enable_sandbox)
+
+        val overrideToggle = composeTestRule.onNodeWithText(overrideStr).performScrollTo()
+        overrideToggle.performClick()
+        overrideToggle.assertIsOn()
+
+        val sandboxToggle = composeTestRule.onNodeWithText(sandboxStr).performScrollTo()
+        sandboxToggle.assertIsOff()
+        sandboxToggle.performClick()
+        sandboxToggle.assertIsOn()
+
+        composeTestRule.waitForIdle()
+        assertEquals(8, dm.websites[0].containerId)
+        dm.settings.globalWebApp.isUseContainer = false
     }
 }

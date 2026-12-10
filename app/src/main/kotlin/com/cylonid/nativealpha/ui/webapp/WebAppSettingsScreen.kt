@@ -802,14 +802,7 @@ fun WebAppSettingsScreen(
                                 isUseContainer = isChecked
                                 if (isGlobalWebApp) {
                                     containerId = Const.NO_CONTAINER
-                                } else if (isChecked &&
-                                    (
-                                        !SandboxManager.isValidSandboxId(containerId) ||
-                                            SandboxManager
-                                                .getInstance()
-                                                .isContainerIdInUseByOtherApp(containerId, webappId)
-                                    )
-                                ) {
+                                } else if (isChecked && !SandboxManager.isValidSandboxId(containerId)) {
                                     containerId = SandboxManager.getInstance().calculateNextFreeContainerId()
                                 }
                             }
