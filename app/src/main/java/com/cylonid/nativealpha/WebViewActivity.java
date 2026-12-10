@@ -70,6 +70,7 @@ import com.cylonid.nativealpha.model.AdblockConfig;
 import com.cylonid.nativealpha.model.DataManager;
 import com.cylonid.nativealpha.model.SandboxManager;
 import com.cylonid.nativealpha.model.WebApp;
+import com.cylonid.nativealpha.model.WebAppDataProvider;
 import com.cylonid.nativealpha.util.Const;
 import com.cylonid.nativealpha.util.DarkModeUtils;
 import com.cylonid.nativealpha.util.DateUtils;
@@ -1050,8 +1051,11 @@ public class WebViewActivity extends AppCompatActivity
 			builder.setMessage(getString(R.string.no_https_dialog_msg));
 			builder.setIcon(android.R.drawable.ic_dialog_alert);
 			builder.setPositiveButton(getString(R.string.no_https_dialog_accept), (dialog, id) -> {
-				persistHttpAllowance(webApp);
-				view.loadUrl(url, CUSTOM_HEADERS);
+				if (persistHttpAllowance(webApp)) {
+					view.loadUrl(url, CUSTOM_HEADERS);
+				} else {
+					finish();
+				}
 			});
 			builder.setNegativeButton(getString(android.R.string.cancel), (dialog, id) -> finish());
 			builder.setOnCancelListener(dialog -> finish());
@@ -1062,15 +1066,25 @@ public class WebViewActivity extends AppCompatActivity
 
 	}
 
-	void persistHttpAllowance(@NonNull WebApp effectiveWebApp) {
-		WebApp stored = DataManager.getInstance().getWebAppIgnoringGlobalOverride(webappID, true);
-		if (stored != null && stored.isActiveEntry()) {
-			if (!stored.isOverrideGlobalSettings()) {
-				stored.copySettings(effectiveWebApp);
+	boolean persistHttpAllowance(@NonNull WebApp effectiveWebApp) {
+		boolean persisted = false;
+		try {
+			Bundle result = getContentResolver().call(WebAppDataProvider.getContentUri(this),
+					WebAppDataProvider.METHOD_ENABLE_ALLOW_HTTP, String.valueOf(webappID), null);
+			if (result != null) {
+				persisted = result.getBoolean(WebAppDataProvider.KEY_PERSISTED, false);
+			} else if (!isSandboxProcess()) {
+				persisted = DataManager.getInstance().enableAllowHttpAndPersist(webappID);
 			}
-			stored.setAllowHttp(true);
-			stored.setOverrideGlobalSettings(true);
-			DataManager.getInstance().saveWebAppData();
+		} catch (IllegalArgumentException e) {
+			if (!isSandboxProcess()) {
+				persisted = DataManager.getInstance().enableAllowHttpAndPersist(webappID);
+			} else {
+				Timber.w(e, "Failed to persist HTTP allowance via main-process provider");
+			}
+		}
+		if (!persisted) {
+			return false;
 		}
 		effectiveWebApp.setAllowHttp(true);
 		effectiveWebApp.setOverrideGlobalSettings(true);
@@ -1078,6 +1092,12 @@ public class WebViewActivity extends AppCompatActivity
 			webapp.copySettings(effectiveWebApp);
 			webapp.setOverrideGlobalSettings(true);
 		}
+		return true;
+	}
+
+	private boolean isSandboxProcess() {
+		String processName = Application.getProcessName();
+		return processName != null && processName.contains(":web_sandbox_");
 	}
 	private void hideSystemBars() {
 		WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
