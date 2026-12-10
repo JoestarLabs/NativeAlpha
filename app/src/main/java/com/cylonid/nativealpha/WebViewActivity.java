@@ -1086,6 +1086,14 @@ public class WebViewActivity extends AppCompatActivity
 		if (!persisted) {
 			return false;
 		}
+		WebApp cachedStored = DataManager.getInstance().getWebAppIgnoringGlobalOverride(webappID, true);
+		if (cachedStored != null) {
+			if (!cachedStored.isOverrideGlobalSettings()) {
+				cachedStored.copySettings(effectiveWebApp);
+			}
+			cachedStored.setAllowHttp(true);
+			cachedStored.setOverrideGlobalSettings(true);
+		}
 		effectiveWebApp.setAllowHttp(true);
 		effectiveWebApp.setOverrideGlobalSettings(true);
 		if (webapp != null && webapp != effectiveWebApp) {

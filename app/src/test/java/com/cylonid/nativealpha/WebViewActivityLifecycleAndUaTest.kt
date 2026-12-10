@@ -660,6 +660,13 @@ class WebViewActivityLifecycleAndUaTest {
         assertTrue(storedAfter.isUseContainer)
         assertEquals(3, storedAfter.containerId)
 
+        val cachedEffective = dm.getWebApp(0)
+        assertNotNull(cachedEffective)
+        assertTrue(cachedEffective.isAllowHttp)
+        assertTrue(cachedEffective.isOverrideGlobalSettings)
+        assertTrue(cachedEffective.isUseContainer)
+        assertEquals(3, cachedEffective.containerId)
+
         dm.loadAppData()
         val reloaded = dm.getWebApp(0)
         assertNotNull(reloaded)
