@@ -1,5 +1,6 @@
 package com.cylonid.nativealpha.model
 
+import com.cylonid.nativealpha.util.Const
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -191,5 +192,30 @@ class SandboxManagerTest {
         sandboxManager.nextContainer = 0
         assertEquals(1, sandboxManager.calculateNextFreeContainerId())
         dm.settings.globalWebApp.isUseContainer = false
+    }
+
+    @Test
+    fun testIsContainerIdInUseByOtherAppDetectsCollisionsAndAllowsOwnId() {
+        val dm = DataManager.getInstance()
+        dm.websites.clear()
+        dm.websites.add(
+            WebApp("https://app-a.example", 0, 0).apply {
+                isOverrideGlobalSettings = true
+                isUseContainer = false
+                containerId = 0
+            },
+        )
+        dm.websites.add(
+            WebApp("https://app-b.example", 1, 1).apply {
+                isOverrideGlobalSettings = true
+                isUseContainer = true
+                containerId = 0
+            },
+        )
+
+        assertTrue(sandboxManager.isContainerIdInUseByOtherApp(0, 0))
+        assertFalse(sandboxManager.isContainerIdInUseByOtherApp(0, 1))
+        assertFalse(sandboxManager.isContainerIdInUseByOtherApp(2, 0))
+        assertFalse(sandboxManager.isContainerIdInUseByOtherApp(Const.NO_CONTAINER, 0))
     }
 }
