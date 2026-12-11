@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.6.10](https://github.com/JoestarLabs/NativeAlpha/compare/v1.6.9...v1.6.10) (2026-12-11)
+
+
+### Features
+
+* **sandbox:** add global sandbox option in Global Web App Settings ([64a34e4](https://github.com/JoestarLabs/NativeAlpha/commit/64a34e4f07c9c9b688a4bab145881963ea88436b)), closes [#71](https://github.com/JoestarLabs/NativeAlpha/issues/71)
+
+
+### Bug Fixes
+
+* **sandbox:** avoid reactivating deleted apps on HTTP accept and verify settings draft/save ([1e08eb2](https://github.com/JoestarLabs/NativeAlpha/commit/1e08eb248b10ec2198d33a17d5f1bc7a5a821eb2))
+* **sandbox:** avoid stale read-path saves, guard retained IDs, and keep WebView open on swipe launch failure ([0616df6](https://github.com/JoestarLabs/NativeAlpha/commit/0616df649140c44e99dc90518cb6a914b501a55c))
+* **sandbox:** init App context before providers and sync sandbox cache after HTTP allow ([f8c115f](https://github.com/JoestarLabs/NativeAlpha/commit/f8c115f0c9166f2d50d395f18c7ed206b7f862d3))
+* **sandbox:** retain valid containerId on toggle and persist effective settings on HTTP accept ([cc1e0a9](https://github.com/JoestarLabs/NativeAlpha/commit/cc1e0a9cdec5e9640b1f06ec7b08a288d82c9b08))
+* **sandbox:** route HTTP allowance persistence through main-process provider ([3035c2c](https://github.com/JoestarLabs/NativeAlpha/commit/3035c2cb9a0d9e438e0b51245ca80d085485fe00))
+
 ## [1.6.9](https://github.com/JoestarLabs/NativeAlpha/compare/v1.6.8...v1.6.9) (2026-12-08)
 
 
