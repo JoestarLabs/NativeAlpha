@@ -794,4 +794,94 @@ class WebViewActivityLifecycleAndUaTest {
         dm.settings.globalWebApp.isUseContainer = false
         dm.saveGlobalSettings()
     }
+
+    @Test
+    fun testPersistHttpAllowanceSyncsInMemoryCacheWhenProviderPersistsRemotely() {
+        val dm = DataManager.getInstance()
+        dm.settings.globalWebApp.isUseContainer = true
+        dm.websites.clear()
+        dm.websites.add(
+            WebApp("https://example.com", 0, Const.getDefaultAdBlockConfig()).apply {
+                title = "Remote Persist App"
+                isOverrideGlobalSettings = false
+                isUseContainer = false
+                isAllowHttp = false
+                containerId = 3
+            },
+        )
+        dm.saveGlobalSettings()
+        dm.saveWebAppData()
+
+        Robolectric
+            .buildContentProvider(RemoteOnlyPersistProvider::class.java)
+            .create("${context.packageName}.dataprovider")
+
+        val controller = buildStartedActivity()
+        val activity = controller.get()
+        val effectiveWebApp = dm.getWebApp(0)
+
+        assertTrue(activity.persistHttpAllowance(effectiveWebApp))
+
+        val cachedStored = dm.getWebAppIgnoringGlobalOverride(0, true)
+        assertNotNull(cachedStored)
+        assertTrue(cachedStored.isAllowHttp)
+        assertTrue(cachedStored.isOverrideGlobalSettings)
+        assertTrue(cachedStored.isUseContainer)
+        assertEquals(3, cachedStored.containerId)
+
+        val cachedEffective = dm.getWebApp(0)
+        assertNotNull(cachedEffective)
+        assertTrue(cachedEffective.isAllowHttp)
+        assertTrue(cachedEffective.isOverrideGlobalSettings)
+        assertTrue(cachedEffective.isUseContainer)
+        assertEquals(3, cachedEffective.containerId)
+
+        dm.settings.globalWebApp.isUseContainer = false
+        dm.saveGlobalSettings()
+        controller.pause().stop().destroy()
+    }
+
+    class RemoteOnlyPersistProvider : android.content.ContentProvider() {
+        override fun onCreate(): Boolean = true
+
+        override fun call(
+            method: String,
+            arg: String?,
+            extras: android.os.Bundle?,
+        ): android.os.Bundle =
+            android.os.Bundle().apply {
+                putBoolean(
+                    com.cylonid.nativealpha.model.WebAppDataProvider.KEY_PERSISTED,
+                    true,
+                )
+            }
+
+        override fun query(
+            uri: Uri,
+            projection: Array<out String>?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+            sortOrder: String?,
+        ): android.database.Cursor? = null
+
+        override fun getType(uri: Uri): String? = null
+
+        override fun insert(
+            uri: Uri,
+            values: android.content.ContentValues?,
+        ): Uri? = null
+
+        override fun delete(
+            uri: Uri,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ): Int = 0
+
+        override fun update(
+            uri: Uri,
+            values: android.content.ContentValues?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ): Int = 0
+    }
 }
