@@ -24,6 +24,9 @@ def calculateVersionCode(String version) {
     long minor = baseMatcher.group(2).toLong()
     long patch = baseMatcher.group(3).toLong()
     long baseCode = (major * 10000L + minor * 100L + patch) * 10L
+    if (baseCode + 9L > Integer.MAX_VALUE) {
+        throw new GradleException("Calculated versionCode for '${version}' exceeds Integer.MAX_VALUE (${Integer.MAX_VALUE}) when reserving stable slot")
+    }
 
     long qualifier
     if (dashIdx < 0) {
