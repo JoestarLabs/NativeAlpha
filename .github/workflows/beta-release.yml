@@ -53,9 +53,9 @@ jobs:
           import sys
 
           INT_MAX = 2147483647
-          INPUT_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)-(beta|rc)\.([1-9][0-9]*)$")
-          MANIFEST_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)$")
-          RELEASE_TAG_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)(?:-(beta|rc)\.([1-9][0-9]*))?$")
+          INPUT_RE = re.compile(r"^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)-(beta|rc)\.([1-9][0-9]?)$")
+          MANIFEST_RE = re.compile(r"^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)$")
+          RELEASE_TAG_RE = re.compile(r"^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)(?:-(beta|rc)\.([1-9][0-9]?))?$")
 
           def compute_code(major: int, minor: int, patch: int, channel: str | None, num: int | None) -> int | None:
               if channel is None:
@@ -72,7 +72,11 @@ jobs:
                   return None
               return (major * 10000 + minor * 100 + patch) * 10 + qual
 
-          version = os.environ.get("INPUT_VERSION", "").strip()
+          raw_version = os.environ.get("INPUT_VERSION", "")
+          if raw_version != raw_version.strip():
+              print("::error::Version must not contain leading or trailing whitespace.")
+              sys.exit(1)
+          version = raw_version
           repo = os.environ["GITHUB_REPOSITORY"]
 
           m = INPUT_RE.match(version)
@@ -83,11 +87,12 @@ jobs:
           in_major, in_minor, in_patch = int(m.group(1)), int(m.group(2)), int(m.group(3))
           in_channel, in_num = m.group(4), int(m.group(5))
           requested_code = compute_code(in_major, in_minor, in_patch, in_channel, in_num)
-          if requested_code is None:
+          stable_code = compute_code(in_major, in_minor, in_patch, None, None)
+          if requested_code is None or stable_code is None:
               print(f"::error::Prerelease number out of range in '{version}'. Expected beta.(1..6) or rc.(1..2).")
               sys.exit(1)
-          if requested_code > INT_MAX:
-              print(f"::error::Calculated versionCode {requested_code} for '{version}' exceeds Integer.MAX_VALUE ({INT_MAX}).")
+          if stable_code > INT_MAX:
+              print(f"::error::Calculated stable versionCode {stable_code} for '{version}' exceeds Integer.MAX_VALUE ({INT_MAX}).")
               sys.exit(1)
 
           with open(".github/.release-please-manifest.json", encoding="utf-8") as f:
@@ -140,12 +145,12 @@ jobs:
               sys.exit(1)
 
           view_proc = subprocess.run(
-              ["gh", "release", "view", f"v{version}"],
+              ["gh", "release", "view", f"v{version}", "--json", "isDraft", "--jq", ".isDraft"],
               text=True,
               capture_output=True,
           )
-          if view_proc.returncode == 0:
-              print(f"::error::Release v{version} already exists on GitHub.")
+          if view_proc.returncode == 0 and view_proc.stdout.strip() == "false":
+              print(f"::error::Published release v{version} already exists on GitHub.")
               sys.exit(1)
           PY
 
@@ -187,6 +192,10 @@ jobs:
         run: |
           python3 /tmp/validate_beta.py
 
+          if [ "$(gh release view "v${INPUT_VERSION}" --json isDraft --jq .isDraft 2>/dev/null || echo false)" = "true" ]; then
+            gh release delete "v${INPUT_VERSION}" --yes
+          fi
+
           shopt -s nullglob
           apks=(
             app/build/outputs/apk/standard/release/*universal*.apk
@@ -218,10 +227,13 @@ jobs:
             } >> /tmp/beta_notes.md
           fi
 
+          git tag "v${INPUT_VERSION}" "$GITHUB_SHA"
+          git push origin "refs/tags/v${INPUT_VERSION}"
+
           gh release create "v${INPUT_VERSION}" "${apks[@]}" \
             --prerelease \
             --latest=false \
-            --target "$GITHUB_SHA" \
+            --verify-tag \
             --title "v${INPUT_VERSION}" \
             --notes-file /tmp/beta_notes.md
 
