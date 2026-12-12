@@ -469,7 +469,8 @@ class ShortcutDialogFragment : DialogFragment() {
             ShortcutIconUtils.saveIcon(currentActivity, currentWebapp.ID, bitmap)
         }
 
-        val intent = WebViewLauncher.createShortcutIntent(currentWebapp, currentActivity) ?: return
+        val effectiveWebapp = DataManager.getInstance().getWebApp(currentWebapp.ID) ?: currentWebapp
+        val intent = WebViewLauncher.createShortcutIntent(effectiveWebapp, currentActivity) ?: return
 
         val icon: IconCompat =
             if (bitmap != null) {
