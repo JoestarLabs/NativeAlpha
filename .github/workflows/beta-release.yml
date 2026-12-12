@@ -140,9 +140,13 @@ jobs:
               text=True,
               capture_output=True,
           )
-          if ls_remote.stdout.strip():
-              print(f"::error::Tag v{version} already exists on origin.")
-              sys.exit(1)
+          remote_line = ls_remote.stdout.strip()
+          if remote_line:
+              remote_sha = remote_line.split()[0]
+              expected_sha = os.environ["GITHUB_SHA"]
+              if remote_sha != expected_sha:
+                  print(f"::error::Tag v{version} already exists on origin at {remote_sha} (expected {expected_sha}).")
+                  sys.exit(1)
 
           view_proc = subprocess.run(
               ["gh", "release", "view", f"v{version}", "--json", "isDraft", "--jq", ".isDraft"],
@@ -227,8 +231,14 @@ jobs:
             } >> /tmp/beta_notes.md
           fi
 
-          git tag "v${INPUT_VERSION}" "$GITHUB_SHA"
-          git push origin "refs/tags/v${INPUT_VERSION}"
+          remote_tag_sha="$(git ls-remote --tags origin "refs/tags/v${INPUT_VERSION}" | awk '{print $1}')"
+          if [ -z "$remote_tag_sha" ]; then
+            git tag "v${INPUT_VERSION}" "$GITHUB_SHA"
+            git push origin "refs/tags/v${INPUT_VERSION}"
+          elif [ "$remote_tag_sha" != "$GITHUB_SHA" ]; then
+            echo "::error::Tag v${INPUT_VERSION} already exists at ${remote_tag_sha} (expected ${GITHUB_SHA})."
+            exit 1
+          fi
 
           gh release create "v${INPUT_VERSION}" "${apks[@]}" \
             --prerelease \
