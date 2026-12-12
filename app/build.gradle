@@ -7,12 +7,46 @@ plugins {
 
 def calculateVersionCode(String version) {
     if (!version) return 1
-    def clean = version.split('-')[0].trim()
-    def parts = clean.split('\\.').collect { it.isInteger() ? it.toInteger() : 0 }
-    def major = parts.size() > 0 ? parts[0] : 0
-    def minor = parts.size() > 1 ? parts[1] : 0
-    def patch = parts.size() > 2 ? parts[2] : 0
-    return major * 10000 + minor * 100 + patch
+    def trimmed = version.trim()
+    def dashIdx = trimmed.indexOf('-')
+    def basePart = dashIdx >= 0 ? trimmed.substring(0, dashIdx) : trimmed
+    def suffix = dashIdx >= 0 ? trimmed.substring(dashIdx + 1).toLowerCase(java.util.Locale.ROOT) : ""
+
+    def baseMatcher = (basePart =~ /^(0|[1-9]\d*)\.(0|[1-9]\d?)\.(0|[1-9]\d?)$/)
+    if (!baseMatcher.matches()) {
+        throw new GradleException("Invalid version format: '${version}'. Expected MAJOR.MINOR.PATCH (minor/patch 0..99) with optional -beta.(1..6) or -rc.(1..2)")
+    }
+    def major = baseMatcher.group(1).toInteger()
+    def minor = baseMatcher.group(2).toInteger()
+    def patch = baseMatcher.group(3).toInteger()
+    if (major > 21474) {
+        throw new GradleException("Major version out of range (0..21474): ${major}")
+    }
+    def baseCode = (major * 10000 + minor * 100 + patch) * 10
+
+    if (!suffix) {
+        return baseCode + 9
+    }
+    def suffixMatcher = (suffix =~ /^(beta|rc)\.([1-9]\d*)$/)
+    if (!suffixMatcher.matches()) {
+        throw new GradleException("Unsupported prerelease version format: '${version}'. Expected X.Y.Z-beta.(1..6) or X.Y.Z-rc.(1..2)")
+    }
+    def channel = suffixMatcher.group(1)
+    def num = suffixMatcher.group(2).toInteger()
+    switch (channel) {
+        case 'beta':
+            if (num < 1 || num > 6) {
+                throw new GradleException("Beta number out of range (1..6): ${num}")
+            }
+            return baseCode + num
+        case 'rc':
+            if (num < 1 || num > 2) {
+                throw new GradleException("RC number out of range (1..2): ${num}")
+            }
+            return baseCode + 6 + num
+        default:
+            throw new GradleException("Unsupported prerelease channel: '${channel}'")
+    }
 }
 
 android {
@@ -59,6 +93,10 @@ android {
         minSdkVersion 28
         targetSdkVersion 35
         versionName "1.6.9" // x-release-please-version
+        def versionNameOverride = providers.gradleProperty("versionNameOverride").orNull?.trim()
+        if (versionNameOverride) {
+            versionName versionNameOverride
+        }
         versionCode calculateVersionCode(versionName)
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
