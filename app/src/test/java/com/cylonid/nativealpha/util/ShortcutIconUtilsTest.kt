@@ -3,6 +3,8 @@ package com.cylonid.nativealpha.util
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.test.core.app.ApplicationProvider
+import com.cylonid.nativealpha.model.DataManager
+import com.cylonid.nativealpha.model.WebApp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -365,5 +367,52 @@ class ShortcutIconUtilsTest {
             "Enabling app 7 must not re-enable app 3's disabled legacy shortcut titled webapp_7",
             scManager.pinnedShortcuts.first { it.id == "webapp_7" }.isEnabled,
         )
+    }
+
+    @Test
+    fun testSyncPinnedShortcutIntentsMigratesLegacyTrampolineToDirectTargetAndRespectsGlobalSandbox() {
+        val dm = DataManager.getInstance()
+        dm.websites.clear()
+        dm.settings.globalWebApp.isUseContainer = true
+        val app =
+            WebApp("https://example.com", 0, 0).apply {
+                title = "Migrated App"
+                isOverrideGlobalSettings = false
+                isUseContainer = false
+                containerId = 6
+            }
+        dm.websites.add(app)
+
+        val scManager = context.getSystemService(android.content.pm.ShortcutManager::class.java)!!
+        val legacyTrampolineIntent =
+            android.content.Intent(context, com.cylonid.nativealpha.ShortcutLauncherActivity::class.java).apply {
+                action = android.content.Intent.ACTION_VIEW
+                data = android.net.Uri.parse("nativealpha://webapp/0")
+                putExtra(Const.INTENT_WEBAPPID, 0)
+                addFlags(
+                    android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                        android.content.Intent.FLAG_ACTIVITY_NO_ANIMATION,
+                )
+            }
+        scManager.requestPinShortcut(
+            android.content.pm.ShortcutInfo
+                .Builder(context, "webapp_0")
+                .setShortLabel("Migrated App")
+                .setIntent(legacyTrampolineIntent)
+                .build(),
+            null,
+        )
+
+        kotlinx.coroutines.runBlocking {
+            ShortcutIconUtils.syncPinnedShortcutIntentsJob(context, dm.activeWebsites)?.join()
+        }
+
+        val updated = scManager.pinnedShortcuts.first { it.id == "webapp_0" }
+        assertEquals(
+            com.cylonid.nativealpha.WebSandboxActivity6::class.java.name,
+            updated.intent?.component?.className,
+        )
+        assertEquals(0, updated.intent!!.flags and android.content.Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        dm.settings.globalWebApp.isUseContainer = false
     }
 }

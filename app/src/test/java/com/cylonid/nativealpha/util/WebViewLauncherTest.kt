@@ -12,6 +12,7 @@ import com.cylonid.nativealpha.ShortcutLauncherActivity
 import com.cylonid.nativealpha.WebSandboxActivity0
 import com.cylonid.nativealpha.WebSandboxActivity15
 import com.cylonid.nativealpha.WebSandboxActivity2
+import com.cylonid.nativealpha.WebSandboxActivity3
 import com.cylonid.nativealpha.WebSandboxActivity7
 import com.cylonid.nativealpha.WebSandboxActivity8
 import com.cylonid.nativealpha.WebViewActivity
@@ -127,19 +128,32 @@ class WebViewLauncherTest {
     }
 
     @Test
-    fun testCreateShortcutIntentTargetsTrampolineWithStableUri() {
-        val app =
+    fun testCreateShortcutIntentTargetsDirectActivityWithoutDisablingAnimations() {
+        val sandboxedApp =
             WebApp("https://gemini.google.com/app", 12, 0).apply {
                 isUseContainer = true
                 containerId = 3
             }
-        val shortcutIntent = WebViewLauncher.createShortcutIntent(app, context)
-        assertNotNull(shortcutIntent)
-        assertEquals(ShortcutLauncherActivity::class.java.name, shortcutIntent!!.component?.className)
-        assertEquals(Intent.ACTION_VIEW, shortcutIntent.action)
-        assertEquals("nativealpha://webapp/12", shortcutIntent.dataString)
-        assertEquals(12, shortcutIntent.getIntExtra(Const.INTENT_WEBAPPID, -1))
-        assertTrue((shortcutIntent.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
+        val sandboxIntent = WebViewLauncher.createShortcutIntent(sandboxedApp, context)
+        assertNotNull(sandboxIntent)
+        assertEquals(WebSandboxActivity3::class.java.name, sandboxIntent!!.component?.className)
+        assertEquals(Intent.ACTION_VIEW, sandboxIntent.action)
+        assertEquals("nativealpha://webapp/12", sandboxIntent.dataString)
+        assertEquals(12, sandboxIntent.getIntExtra(Const.INTENT_WEBAPPID, -1))
+        assertTrue((sandboxIntent.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
+        assertTrue((sandboxIntent.flags and Intent.FLAG_ACTIVITY_NEW_DOCUMENT) != 0)
+        assertTrue((sandboxIntent.flags and Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0)
+        assertEquals(0, sandboxIntent.flags and Intent.FLAG_ACTIVITY_NO_ANIMATION)
+
+        val standardApp =
+            WebApp("https://example.com", 13, 0).apply {
+                isUseContainer = false
+                containerId = Const.NO_CONTAINER
+            }
+        val standardIntent = WebViewLauncher.createShortcutIntent(standardApp, context)
+        assertNotNull(standardIntent)
+        assertEquals(WebViewActivity::class.java.name, standardIntent!!.component?.className)
+        assertEquals(0, standardIntent.flags and Intent.FLAG_ACTIVITY_NO_ANIMATION)
     }
 
     @Test

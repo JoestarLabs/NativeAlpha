@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.DialogInterface
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.edit
+import androidx.work.Configuration
+import androidx.work.WorkManager
 import com.cylonid.nativealpha.R
 import com.cylonid.nativealpha.model.DataManager
 import io.github.edsuns.adfilter.AdFilter
@@ -136,11 +138,17 @@ class AdblockLifecycleHelper(
          */
         @JvmStatic
         fun initAdFilter(context: Context): AdFilter {
-            sanitizeFilterDownloadStates(context)
+            val appContext = context.applicationContext ?: context
+            if (!WorkManager.isInitialized()) {
+                runCatching {
+                    WorkManager.initialize(appContext, Configuration.Builder().build())
+                }
+            }
+            sanitizeFilterDownloadStates(appContext)
             return try {
-                AdFilter.get(context)
+                AdFilter.get(appContext)
             } catch (_: Throwable) {
-                AdFilter.create(context)
+                AdFilter.create(appContext)
             }
         }
     }

@@ -161,4 +161,66 @@ class WebViewActivityAdblockTest {
         org.junit.Assert.assertNotNull(method)
         org.junit.Assert.assertTrue(method.invoke(null, exceptionResult) as Boolean)
     }
+
+    @Test
+    fun testSkipsAdFilterInitializationWhenAdblockDisabled() {
+        val context =
+            androidx.test.core.app.ApplicationProvider
+                .getApplicationContext<android.content.Context>()
+        val dm =
+            com.cylonid.nativealpha.model.DataManager
+                .getInstance()
+        dm.websites.clear()
+        dm.websites.add(
+            com.cylonid.nativealpha.model.WebApp("https://example.com", 0, 0).apply {
+                title = "No Adblock App"
+                isOverrideGlobalSettings = true
+                isUseAdblock = false
+            },
+        )
+        dm.saveWebAppData()
+
+        val intent =
+            android.content.Intent(context, WebViewActivity::class.java).apply {
+                putExtra(com.cylonid.nativealpha.util.Const.INTENT_WEBAPPID, 0)
+            }
+        val controller =
+            org.robolectric.Robolectric
+                .buildActivity(WebViewActivity::class.java, intent)
+                .create()
+        val activity = controller.get()
+        org.junit.Assert.assertFalse(activity.isAdFilterInitialized())
+        controller.destroy()
+    }
+
+    @Test
+    fun testInitializesAdFilterWhenAdblockEnabled() {
+        val context =
+            androidx.test.core.app.ApplicationProvider
+                .getApplicationContext<android.content.Context>()
+        val dm =
+            com.cylonid.nativealpha.model.DataManager
+                .getInstance()
+        dm.websites.clear()
+        dm.websites.add(
+            com.cylonid.nativealpha.model.WebApp("https://example.com", 0, 0).apply {
+                title = "Adblock App"
+                isOverrideGlobalSettings = true
+                isUseAdblock = true
+            },
+        )
+        dm.saveWebAppData()
+
+        val intent =
+            android.content.Intent(context, WebViewActivity::class.java).apply {
+                putExtra(com.cylonid.nativealpha.util.Const.INTENT_WEBAPPID, 0)
+            }
+        val controller =
+            org.robolectric.Robolectric
+                .buildActivity(WebViewActivity::class.java, intent)
+                .create()
+        val activity = controller.get()
+        org.junit.Assert.assertTrue(activity.isAdFilterInitialized())
+        controller.destroy()
+    }
 }

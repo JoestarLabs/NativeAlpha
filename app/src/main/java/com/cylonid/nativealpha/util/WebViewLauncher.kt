@@ -901,17 +901,7 @@ object WebViewLauncher {
     fun createShortcutIntent(
         webapp: WebApp,
         c: Context?,
-    ): Intent? {
-        if (c == null) {
-            return null
-        }
-        return Intent(c, ShortcutLauncherActivity::class.java).apply {
-            action = Intent.ACTION_VIEW
-            data = documentUriFor(webapp.ID)
-            putExtra(Const.INTENT_WEBAPPID, webapp.ID)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-        }
-    }
+    ): Intent? = createWebViewIntent(webapp, c)
 
     @JvmStatic
     fun createWebViewIntent(
