@@ -1,0 +1,150 @@
+name: Beta Pre-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Prerelease version without leading v (e.g. 1.6.10-beta.1 or 1.6.10-rc.1)"
+        required: true
+        type: string
+      notes:
+        description: "Optional extra testing notes or focus areas to prepend to the pre-release"
+        required: false
+        type: string
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: beta-release-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  beta-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Validate version, release order, and signing secrets
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HAS_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE != '' }}
+          HAS_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD != '' }}
+          HAS_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS != '' }}
+          HAS_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD != '' }}
+        run: |
+          if [ "$HAS_KEYSTORE" != "true" ] || [ "$HAS_KEYSTORE_PASSWORD" != "true" ] || [ "$HAS_KEY_ALIAS" != "true" ] || [ "$HAS_KEY_PASSWORD" != "true" ]; then
+            echo "::error::Release signing secrets (SIGNING_KEYSTORE, SIGNING_KEYSTORE_PASSWORD, SIGNING_KEY_ALIAS, SIGNING_KEY_PASSWORD) must all be configured."
+            exit 1
+          fi
+          if [[ ! "$INPUT_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)-(beta\.[1-6]|rc\.[1-2])$ ]]; then
+            echo "::error::Invalid version '$INPUT_VERSION'. Expected X.Y.Z-beta.(1..6) or X.Y.Z-rc.(1..2) with minor/patch 0..99."
+            exit 1
+          fi
+          base_ver="${INPUT_VERSION%%-*}"
+          IFS='.' read -r in_major in_minor in_patch <<< "$base_ver"
+          if [ "$in_major" -gt 21474 ]; then
+            echo "::error::Major version out of range (0..21474): $in_major"
+            exit 1
+          fi
+          manifest_ver="$(jq -r '."."' .github/.release-please-manifest.json)"
+          if [[ ! "$manifest_ver" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "::error::Unexpected manifest version '$manifest_ver'"
+            exit 1
+          fi
+          man_major="${BASH_REMATCH[1]}"
+          man_minor="${BASH_REMATCH[2]}"
+          man_patch="${BASH_REMATCH[3]}"
+          input_base=$((10#$in_major * 10000 + 10#$in_minor * 100 + 10#$in_patch))
+          manifest_base=$((10#$man_major * 10000 + 10#$man_minor * 100 + 10#$man_patch))
+          if [ "$input_base" -le "$manifest_base" ]; then
+            echo "::error::Prerelease base version $base_ver must be greater than current stable version $manifest_ver."
+            exit 1
+          fi
+          if [ -n "$(git ls-remote --tags origin "refs/tags/v${INPUT_VERSION}")" ] || gh release view "v${INPUT_VERSION}" >/dev/null 2>&1; then
+            echo "::error::Tag or release v${INPUT_VERSION} already exists."
+            exit 1
+          fi
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6
+        with:
+          java-version: "25"
+          distribution: "temurin"
+          cache: gradle
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Run Code Format Check & Unit Tests
+        run: ./gradlew spotlessCheck testStandardDebugUnitTest
+
+      - name: Decode release signing keystore
+        env:
+          SIGNING_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
+        run: |
+          printf '%s' "$SIGNING_KEYSTORE" | base64 --decode > /tmp/release.keystore
+          echo "KEYSTORE_FILE=/tmp/release.keystore" >> "$GITHUB_ENV"
+
+      - name: Build Beta Release APKs
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: ./gradlew assembleStandardRelease -PversionNameOverride="$INPUT_VERSION"
+
+      - name: Publish GitHub Pre-release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_NOTES: ${{ inputs.notes }}
+        run: |
+          shopt -s nullglob
+          apks=(
+            app/build/outputs/apk/standard/release/*universal*.apk
+            app/build/outputs/apk/standard/release/*arm64-v8a*.apk
+          )
+          if [ "${#apks[@]}" -eq 0 ]; then
+            echo "::error::No release APKs found to upload."
+            exit 1
+          fi
+
+          cat <<'EOF' > /tmp/beta_notes.md
+          > [!WARNING]
+          > **Beta Pre-release:** This is an early test build for opted-in testers.
+          > Before installing, export a backup via **Settings → Backup & Restore**.
+          > Upgrading forward to newer betas and the next stable release works seamlessly in-place, while reverting early to an older stable version requires uninstalling and restoring your backup.
+          > Please report any issues or feedback on [GitHub Issues](https://github.com/JoestarLabs/NativeAlpha/issues).
+          EOF
+
+          if [ -n "$INPUT_NOTES" ]; then
+            {
+              printf '\n### Testing Focus\n\n'
+              printf '%s\n' "$INPUT_NOTES"
+            } >> /tmp/beta_notes.md
+          fi
+
+          if generated_notes="$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" -f tag_name="v${INPUT_VERSION}" -f target_commitish="$GITHUB_SHA" --jq .body 2>/dev/null)" && [ -n "$generated_notes" ]; then
+            {
+              printf '\n%s\n' "$generated_notes"
+            } >> /tmp/beta_notes.md
+          fi
+
+          gh release create "v${INPUT_VERSION}" "${apks[@]}" \
+            --prerelease \
+            --latest=false \
+            --target "$GITHUB_SHA" \
+            --title "v${INPUT_VERSION}" \
+            --notes-file /tmp/beta_notes.md
+
+      - name: Clean up temporary files
+        if: always()
+        run: rm -f /tmp/release.keystore /tmp/beta_notes.md
