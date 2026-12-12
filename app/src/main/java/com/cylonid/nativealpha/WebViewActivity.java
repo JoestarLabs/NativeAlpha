@@ -181,6 +181,10 @@ public class WebViewActivity extends AppCompatActivity
 	private AdblockLifecycleHelper adblockLifecycleHelper;
 	private Bitmap mCurrentTaskIcon = null;
 
+	boolean isAdFilterInitialized() {
+		return adFilter != null;
+	}
+
 	private void updateTaskDescription(String title, Bitmap icon) {
 		final String effectiveTitle = (title != null && !title.isEmpty()) ? title : getString(R.string.app_name);
 		setTitle(effectiveTitle);
@@ -262,12 +266,14 @@ public class WebViewActivity extends AppCompatActivity
 			}
 		}
 
-		adblockLifecycleHelper = new AdblockLifecycleHelper(this);
-		adblockLifecycleHelper.trySyncOperation(() -> {
-			adFilter = AdblockLifecycleHelper.initAdFilter(getApplicationContext());
-		});
+		if (webapp.isUseAdblock()) {
+			adblockLifecycleHelper = new AdblockLifecycleHelper(this);
+			adblockLifecycleHelper.trySyncOperation(() -> {
+				adFilter = AdblockLifecycleHelper.initAdFilter(getApplicationContext());
+			});
 
-		adblockProviderApiHelper = new AdblockProviderApiHelper(adFilter);
+			adblockProviderApiHelper = new AdblockProviderApiHelper(adFilter);
+		}
 		getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
 			@Override
 			public void handleOnBackPressed() {

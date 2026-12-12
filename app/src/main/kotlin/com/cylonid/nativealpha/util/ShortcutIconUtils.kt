@@ -448,14 +448,15 @@ object ShortcutIconUtils {
                     val updates = mutableListOf<ShortcutInfo>()
                     for (info in scManager.pinnedShortcuts) {
                         val webAppId = info.intent?.getIntExtra(Const.INTENT_WEBAPPID, -1) ?: -1
-                        val storedWebApp =
+                        val effectiveWebApp =
                             DataManager
                                 .getInstance()
                                 .websites
                                 .firstOrNull { it != null && it.isActiveEntry && it.ID == webAppId }
+                                ?.let { DataManager.getInstance().getWebApp(it.ID) ?: it }
                                 ?: webAppsById[webAppId]
                                 ?: continue
-                        val expectedIntent = WebViewLauncher.createShortcutIntent(storedWebApp, appContext) ?: continue
+                        val expectedIntent = WebViewLauncher.createShortcutIntent(effectiveWebApp, appContext) ?: continue
                         if (!intentsMatchForLaunch(info.intent, expectedIntent)) {
                             val builder =
                                 ShortcutInfo

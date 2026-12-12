@@ -29,10 +29,17 @@ public class App extends Application {
 		if (BuildConfig.DEBUG) {
 			Timber.plant(new Timber.DebugTree());
 		}
-		AdblockLifecycleHelper.sanitizeFilterDownloadStates(this);
-		if (!WorkManager.isInitialized()) {
-			WorkManager.initialize(this, new Configuration.Builder().build());
+		if (!isSandboxProcess()) {
+			AdblockLifecycleHelper.sanitizeFilterDownloadStates(this);
+			if (!WorkManager.isInitialized()) {
+				WorkManager.initialize(this, new Configuration.Builder().build());
+			}
 		}
+	}
+
+	private static boolean isSandboxProcess() {
+		String processName = Application.getProcessName();
+		return processName != null && processName.contains(":web_sandbox_");
 	}
 
 	@Override
