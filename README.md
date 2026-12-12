@@ -51,7 +51,7 @@ Beta releases use the same app ID and release signing key so opted-in testers ca
 - **Obtainium**: Open Native Alpha in Obtainium → **Change App Options** → enable **Include prereleases**. Once the next stable release installs, toggle it back off to return to the stable channel.
 - **GitHub Releases**: Download APKs labeled **Pre-release** from the [GitHub Releases](https://github.com/JoestarLabs/NativeAlpha/releases) page.
 - **Backup Recommendation**: Export a backup via **Settings → Backup & Restore** before testing a beta. Upgrading forward (`beta.1 → beta.2 → stable`) works seamlessly in-place, while reverting early to an older stable version requires uninstalling first and restoring your backup.
-- **Side-by-Side PR Debug Builds**: Every CI workflow run attaches a universal debug APK (`com.cylonid.nativealpha.debug`, installs alongside stable as `_DEBUG-Native Alpha`) under GitHub Actions artifacts for zero-risk early testing.
+- **Side-by-Side PR Debug Builds**: Each successful CI workflow run attaches a universal debug APK (`com.cylonid.nativealpha.debug`, installs alongside stable as `_DEBUG-Native Alpha`) under GitHub Actions artifacts for zero-risk early testing.
 
 ---
 

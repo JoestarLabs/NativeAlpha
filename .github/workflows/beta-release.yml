@@ -16,7 +16,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: beta-release-${{ inputs.version }}
+  group: beta-release
   cancel-in-progress: false
 
 jobs:
@@ -44,34 +44,112 @@ jobs:
             echo "::error::Release signing secrets (SIGNING_KEYSTORE, SIGNING_KEYSTORE_PASSWORD, SIGNING_KEY_ALIAS, SIGNING_KEY_PASSWORD) must all be configured."
             exit 1
           fi
-          if [[ ! "$INPUT_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)-(beta\.[1-6]|rc\.[1-2])$ ]]; then
-            echo "::error::Invalid version '$INPUT_VERSION'. Expected X.Y.Z-beta.(1..6) or X.Y.Z-rc.(1..2) with minor/patch 0..99."
-            exit 1
-          fi
-          base_ver="${INPUT_VERSION%%-*}"
-          IFS='.' read -r in_major in_minor in_patch <<< "$base_ver"
-          if [ "$in_major" -gt 21474 ]; then
-            echo "::error::Major version out of range (0..21474): $in_major"
-            exit 1
-          fi
-          manifest_ver="$(jq -r '."."' .github/.release-please-manifest.json)"
-          if [[ ! "$manifest_ver" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-            echo "::error::Unexpected manifest version '$manifest_ver'"
-            exit 1
-          fi
-          man_major="${BASH_REMATCH[1]}"
-          man_minor="${BASH_REMATCH[2]}"
-          man_patch="${BASH_REMATCH[3]}"
-          input_base=$((10#$in_major * 10000 + 10#$in_minor * 100 + 10#$in_patch))
-          manifest_base=$((10#$man_major * 10000 + 10#$man_minor * 100 + 10#$man_patch))
-          if [ "$input_base" -le "$manifest_base" ]; then
-            echo "::error::Prerelease base version $base_ver must be greater than current stable version $manifest_ver."
-            exit 1
-          fi
-          if [ -n "$(git ls-remote --tags origin "refs/tags/v${INPUT_VERSION}")" ] || gh release view "v${INPUT_VERSION}" >/dev/null 2>&1; then
-            echo "::error::Tag or release v${INPUT_VERSION} already exists."
-            exit 1
-          fi
+
+          cat <<'PY' > /tmp/validate_beta.py
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+
+          INT_MAX = 2147483647
+          INPUT_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)-(beta|rc)\.([1-9][0-9]*)$")
+          MANIFEST_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)$")
+          RELEASE_TAG_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)(?:-(beta|rc)\.([1-9][0-9]*))?$")
+
+          def compute_code(major: int, minor: int, patch: int, channel: str | None, num: int | None) -> int | None:
+              if channel is None:
+                  qual = 9
+              elif channel == "beta":
+                  if num is None or not (1 <= num <= 6):
+                      return None
+                  qual = num
+              elif channel == "rc":
+                  if num is None or not (1 <= num <= 2):
+                      return None
+                  qual = 6 + num
+              else:
+                  return None
+              return (major * 10000 + minor * 100 + patch) * 10 + qual
+
+          version = os.environ.get("INPUT_VERSION", "").strip()
+          repo = os.environ["GITHUB_REPOSITORY"]
+
+          m = INPUT_RE.match(version)
+          if not m:
+              print(f"::error::Invalid version '{version}'. Expected X.Y.Z-beta.(1..6) or X.Y.Z-rc.(1..2) with minor/patch 0..99.")
+              sys.exit(1)
+
+          in_major, in_minor, in_patch = int(m.group(1)), int(m.group(2)), int(m.group(3))
+          in_channel, in_num = m.group(4), int(m.group(5))
+          requested_code = compute_code(in_major, in_minor, in_patch, in_channel, in_num)
+          if requested_code is None:
+              print(f"::error::Prerelease number out of range in '{version}'. Expected beta.(1..6) or rc.(1..2).")
+              sys.exit(1)
+          if requested_code > INT_MAX:
+              print(f"::error::Calculated versionCode {requested_code} for '{version}' exceeds Integer.MAX_VALUE ({INT_MAX}).")
+              sys.exit(1)
+
+          with open(".github/.release-please-manifest.json", encoding="utf-8") as f:
+              manifest_data = json.load(f)
+          manifest_ver = str(manifest_data.get(".", "")).strip()
+          mm = MANIFEST_RE.match(manifest_ver)
+          if not mm:
+              print(f"::error::Unexpected manifest version '{manifest_ver}'")
+              sys.exit(1)
+          manifest_code = compute_code(int(mm.group(1)), int(mm.group(2)), int(mm.group(3)), None, None)
+          if manifest_code is None or requested_code <= manifest_code:
+              print(f"::error::Requested version '{version}' (code {requested_code}) must be greater than manifest version '{manifest_ver}' (code {manifest_code}).")
+              sys.exit(1)
+
+          releases_proc = subprocess.run(
+              [
+                  "gh", "api", "--paginate",
+                  f"repos/{repo}/releases",
+                  "--jq", ".[] | select(.draft == false) | .tag_name",
+              ],
+              check=True,
+              text=True,
+              capture_output=True,
+          )
+          for raw_tag in releases_proc.stdout.splitlines():
+              tag = raw_tag.strip()
+              if not tag:
+                  continue
+              normalized = tag[1:] if tag.startswith("v") else tag
+              rm = RELEASE_TAG_RE.match(normalized)
+              if not rm:
+                  continue
+              pub_channel = rm.group(4)
+              pub_num = int(rm.group(5)) if rm.group(5) is not None else None
+              published_code = compute_code(int(rm.group(1)), int(rm.group(2)), int(rm.group(3)), pub_channel, pub_num)
+              if published_code is None:
+                  continue
+              if requested_code <= published_code:
+                  print(f"::error::Requested version '{version}' (code {requested_code}) is not newer than published release '{tag}' (code {published_code}).")
+                  sys.exit(1)
+
+          ls_remote = subprocess.run(
+              ["git", "ls-remote", "--tags", "origin", f"refs/tags/v{version}"],
+              check=True,
+              text=True,
+              capture_output=True,
+          )
+          if ls_remote.stdout.strip():
+              print(f"::error::Tag v{version} already exists on origin.")
+              sys.exit(1)
+
+          view_proc = subprocess.run(
+              ["gh", "release", "view", f"v{version}"],
+              text=True,
+              capture_output=True,
+          )
+          if view_proc.returncode == 0:
+              print(f"::error::Release v{version} already exists on GitHub.")
+              sys.exit(1)
+          PY
+
+          python3 /tmp/validate_beta.py
 
       - name: Set up JDK 25
         uses: actions/setup-java@v6
@@ -107,6 +185,8 @@ jobs:
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_NOTES: ${{ inputs.notes }}
         run: |
+          python3 /tmp/validate_beta.py
+
           shopt -s nullglob
           apks=(
             app/build/outputs/apk/standard/release/*universal*.apk
@@ -147,4 +227,4 @@ jobs:
 
       - name: Clean up temporary files
         if: always()
-        run: rm -f /tmp/release.keystore /tmp/beta_notes.md
+        run: rm -f /tmp/release.keystore /tmp/beta_notes.md /tmp/validate_beta.py

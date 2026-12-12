@@ -16,37 +16,52 @@ def calculateVersionCode(String version) {
     if (!baseMatcher.matches()) {
         throw new GradleException("Invalid version format: '${version}'. Expected MAJOR.MINOR.PATCH (minor/patch 0..99) with optional -beta.(1..6) or -rc.(1..2)")
     }
-    def major = baseMatcher.group(1).toInteger()
-    def minor = baseMatcher.group(2).toInteger()
-    def patch = baseMatcher.group(3).toInteger()
-    if (major > 21474) {
-        throw new GradleException("Major version out of range (0..21474): ${major}")
+    def majorStr = baseMatcher.group(1)
+    if (majorStr.length() > 5) {
+        throw new GradleException("Calculated versionCode for '${version}' exceeds Integer.MAX_VALUE (${Integer.MAX_VALUE})")
     }
-    def baseCode = (major * 10000 + minor * 100 + patch) * 10
+    long major = majorStr.toLong()
+    long minor = baseMatcher.group(2).toLong()
+    long patch = baseMatcher.group(3).toLong()
+    long baseCode = (major * 10000L + minor * 100L + patch) * 10L
 
-    if (!suffix) {
-        return baseCode + 9
+    long qualifier
+    if (dashIdx < 0) {
+        qualifier = 9L
+    } else {
+        def suffixMatcher = (suffix =~ /^(beta|rc)\.([1-9]\d*)$/)
+        if (!suffixMatcher.matches()) {
+            throw new GradleException("Unsupported prerelease version format: '${version}'. Expected X.Y.Z-beta.(1..6) or X.Y.Z-rc.(1..2)")
+        }
+        def channel = suffixMatcher.group(1)
+        def numStr = suffixMatcher.group(2)
+        if (numStr.length() > 2) {
+            throw new GradleException("Prerelease number out of range in '${version}'")
+        }
+        long num = numStr.toLong()
+        switch (channel) {
+            case 'beta':
+                if (num < 1L || num > 6L) {
+                    throw new GradleException("Beta number out of range (1..6): ${num}")
+                }
+                qualifier = num
+                break
+            case 'rc':
+                if (num < 1L || num > 2L) {
+                    throw new GradleException("RC number out of range (1..2): ${num}")
+                }
+                qualifier = 6L + num
+                break
+            default:
+                throw new GradleException("Unsupported prerelease channel: '${channel}'")
+        }
     }
-    def suffixMatcher = (suffix =~ /^(beta|rc)\.([1-9]\d*)$/)
-    if (!suffixMatcher.matches()) {
-        throw new GradleException("Unsupported prerelease version format: '${version}'. Expected X.Y.Z-beta.(1..6) or X.Y.Z-rc.(1..2)")
+
+    long fullCode = baseCode + qualifier
+    if (fullCode > Integer.MAX_VALUE) {
+        throw new GradleException("Calculated versionCode ${fullCode} for '${version}' exceeds Integer.MAX_VALUE (${Integer.MAX_VALUE})")
     }
-    def channel = suffixMatcher.group(1)
-    def num = suffixMatcher.group(2).toInteger()
-    switch (channel) {
-        case 'beta':
-            if (num < 1 || num > 6) {
-                throw new GradleException("Beta number out of range (1..6): ${num}")
-            }
-            return baseCode + num
-        case 'rc':
-            if (num < 1 || num > 2) {
-                throw new GradleException("RC number out of range (1..2): ${num}")
-            }
-            return baseCode + 6 + num
-        default:
-            throw new GradleException("Unsupported prerelease channel: '${channel}'")
-    }
+    return (int) fullCode
 }
 
 android {
