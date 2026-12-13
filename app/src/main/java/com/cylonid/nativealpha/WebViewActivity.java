@@ -149,8 +149,18 @@ public class WebViewActivity extends AppCompatActivity
 			this.successCallback = successCallback;
 		}
 	}
+	private static final class PendingStoragePermissionRequest {
+		final Runnable onGranted;
+		final Runnable onDenied;
+
+		PendingStoragePermissionRequest(@NonNull Runnable onGranted, @NonNull Runnable onDenied) {
+			this.onGranted = onGranted;
+			this.onDenied = onDenied;
+		}
+	}
+
 	private WebViewDownloadHelper downloadHelper;
-	private Runnable pendingStoragePermissionAction = null;
+	private final List<PendingStoragePermissionRequest> pendingStoragePermissionRequests = new ArrayList<>();
 	private Uri pendingCameraCaptureUri = null;
 	private File pendingCameraCaptureFile = null;
 	private WebChromeClient.FileChooserParams pendingFileChooserParams = null;
@@ -429,7 +439,7 @@ public class WebViewActivity extends AppCompatActivity
 		this.setDarkModeIfNeeded();
 
 		wv.getSettings().setJavaScriptEnabled(webapp.isAllowJs());
-		downloadHelper = new WebViewDownloadHelper(this);
+		downloadHelper = new WebViewDownloadHelper(this, this::requestLegacyStoragePermission);
 		downloadHelper.attachToWebView(wv, webapp.isAllowJs());
 
 		CookieManager.getInstance().setAcceptCookie(webapp.isAllowCookies());
@@ -873,10 +883,15 @@ public class WebViewActivity extends AppCompatActivity
 			reload_handler.removeCallbacksAndMessages(null);
 		}
 		cancelPendingFileChooser();
-		pendingStoragePermissionAction = null;
+		List<PendingStoragePermissionRequest> abandonedStorageRequests = new ArrayList<>(
+				pendingStoragePermissionRequests);
+		pendingStoragePermissionRequests.clear();
 		if (downloadHelper != null) {
 			downloadHelper.dispose(wv);
 			downloadHelper = null;
+		}
+		for (PendingStoragePermissionRequest request : abandonedStorageRequests) {
+			request.onDenied.run();
 		}
 		if (wv != null) {
 			ViewGroup parent = (ViewGroup) wv.getParent();
@@ -888,6 +903,28 @@ public class WebViewActivity extends AppCompatActivity
 			wv = null;
 		}
 		super.onDestroy();
+	}
+
+	private void requestLegacyStoragePermission(@NonNull Runnable onGranted, @NonNull Runnable onDenied) {
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+			onGranted.run();
+			return;
+		}
+		if (isFinishing() || isDestroyed()) {
+			onDenied.run();
+			return;
+		}
+		String[] perms = {Manifest.permission.WRITE_EXTERNAL_STORAGE, Manifest.permission.READ_EXTERNAL_STORAGE};
+		if (EasyPermissions.hasPermissions(WebViewActivity.this, perms)) {
+			onGranted.run();
+			return;
+		}
+		boolean shouldRequest = pendingStoragePermissionRequests.isEmpty();
+		pendingStoragePermissionRequests.add(new PendingStoragePermissionRequest(onGranted, onDenied));
+		if (shouldRequest) {
+			EasyPermissions.requestPermissions(WebViewActivity.this, getString(R.string.permission_storage_rationale),
+					Const.PERMISSION_RC_STORAGE, perms);
+		}
 	}
 
 	private void handleDownloadRequest(@Nullable String dlUrl, @Nullable String userAgent,
@@ -919,14 +956,12 @@ public class WebViewActivity extends AppCompatActivity
 			}
 		};
 
-		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !willOpenInPdfViewer) {
-			String[] perms = {Manifest.permission.WRITE_EXTERNAL_STORAGE, Manifest.permission.READ_EXTERNAL_STORAGE};
-			if (!EasyPermissions.hasPermissions(WebViewActivity.this, perms)) {
-				pendingStoragePermissionAction = startAction;
-				EasyPermissions.requestPermissions(WebViewActivity.this,
-						getString(R.string.permission_storage_rationale), Const.PERMISSION_RC_STORAGE, perms);
-				return;
-			}
+		String lowerUrl = dlUrl.trim().toLowerCase(Locale.ROOT);
+		boolean isHttpOrHttps = lowerUrl.startsWith("http://") || lowerUrl.startsWith("https://");
+		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && isHttpOrHttps && !willOpenInPdfViewer) {
+			requestLegacyStoragePermission(startAction, () -> NotificationUtils.showInfoSnackbar(this,
+					getString(R.string.file_download_failed), Snackbar.LENGTH_SHORT));
+			return;
 		}
 
 		startAction.run();
@@ -1187,10 +1222,10 @@ public class WebViewActivity extends AppCompatActivity
 			processNextPendingWebResource(token);
 		}
 		if (requestCode == Const.PERMISSION_RC_STORAGE) {
-			Runnable action = pendingStoragePermissionAction;
-			pendingStoragePermissionAction = null;
-			if (action != null) {
-				action.run();
+			List<PendingStoragePermissionRequest> requests = new ArrayList<>(pendingStoragePermissionRequests);
+			pendingStoragePermissionRequests.clear();
+			for (PendingStoragePermissionRequest request : requests) {
+				request.onGranted.run();
 			}
 		}
 		if (requestCode == Const.PERMISSION_CAMERA_FILE_CHOOSER) {
@@ -1220,8 +1255,16 @@ public class WebViewActivity extends AppCompatActivity
 			processNextPendingWebResource(token);
 		}
 		if (requestCode == Const.PERMISSION_RC_STORAGE) {
-			pendingStoragePermissionAction = null;
-			NotificationUtils.showInfoSnackbar(this, getString(R.string.file_download_failed), Snackbar.LENGTH_SHORT);
+			List<PendingStoragePermissionRequest> requests = new ArrayList<>(pendingStoragePermissionRequests);
+			pendingStoragePermissionRequests.clear();
+			if (requests.isEmpty()) {
+				NotificationUtils.showInfoSnackbar(this, getString(R.string.file_download_failed),
+						Snackbar.LENGTH_SHORT);
+			} else {
+				for (PendingStoragePermissionRequest request : requests) {
+					request.onDenied.run();
+				}
+			}
 		}
 		if (requestCode == Const.PERMISSION_CAMERA_FILE_CHOOSER) {
 			WebChromeClient.FileChooserParams params = pendingFileChooserParams;
