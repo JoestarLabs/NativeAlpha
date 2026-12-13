@@ -164,6 +164,9 @@ public class WebViewActivity extends AppCompatActivity
 	private WebViewDownloadHelper downloadHelper;
 	private final List<PendingStoragePermissionRequest> pendingStoragePermissionRequests = new ArrayList<>();
 	private boolean storagePermissionPromptDispatched = false;
+	@VisibleForTesting
+	@androidx.annotation.Nullable
+	java.util.function.Consumer<String[]> storagePermissionPromptDispatcherForTesting = null;
 	private Uri pendingCameraCaptureUri = null;
 	private File pendingCameraCaptureFile = null;
 	private WebChromeClient.FileChooserParams pendingFileChooserParams = null;
@@ -964,11 +967,24 @@ public class WebViewActivity extends AppCompatActivity
 		}
 		storagePermissionPromptDispatched = true;
 		try {
-			EasyPermissions.requestPermissions(WebViewActivity.this, getString(R.string.permission_storage_rationale),
-					Const.PERMISSION_RC_STORAGE, perms);
+			if (storagePermissionPromptDispatcherForTesting != null) {
+				storagePermissionPromptDispatcherForTesting.accept(perms);
+			} else {
+				EasyPermissions.requestPermissions(WebViewActivity.this,
+						getString(R.string.permission_storage_rationale), Const.PERMISSION_RC_STORAGE, perms);
+			}
 		} catch (RuntimeException e) {
+			Timber.w(e, "Failed to dispatch storage permission request");
 			storagePermissionPromptDispatched = false;
-			throw e;
+			List<PendingStoragePermissionRequest> failedRequests = new ArrayList<>(pendingStoragePermissionRequests);
+			pendingStoragePermissionRequests.clear();
+			for (PendingStoragePermissionRequest request : failedRequests) {
+				try {
+					request.onDenied.run();
+				} catch (RuntimeException callbackError) {
+					Timber.w(callbackError, "Failed to settle denied storage permission request");
+				}
+			}
 		}
 	}
 

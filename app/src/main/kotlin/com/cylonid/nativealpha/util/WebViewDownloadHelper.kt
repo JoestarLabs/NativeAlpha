@@ -26,6 +26,7 @@ import androidx.webkit.WebViewFeature
 import com.cylonid.nativealpha.R
 import com.cylonid.nativealpha.activities.PdfViewerActivity
 import com.google.android.material.snackbar.Snackbar
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +50,7 @@ import java.lang.ref.WeakReference
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
+import java.util.Collections
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -89,6 +91,8 @@ class WebViewDownloadHelper
             defaultLegacyStoragePermissionChecker(activity.applicationContext ?: activity),
         legacyStoragePermissionRequester: LegacyStoragePermissionRequester? = null,
         private val outcomeListener: ((DownloadOutcome) -> Unit)? = null,
+        private val moveFile: (File, File) -> Boolean = { src, dst -> src.renameTo(dst) },
+        private val connectionOpener: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
     ) {
         fun interface LegacyStoragePermissionRequester {
             fun requestPermission(
@@ -595,6 +599,8 @@ class WebViewDownloadHelper
         private val appContext: Context = activity.applicationContext ?: activity
         private val disposed = AtomicBoolean(false)
         private val activityScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+        private val activityBoundConnections =
+            Collections.newSetFromMap(ConcurrentHashMap<HttpURLConnection, Boolean>())
 
         @Volatile
         private var permissionRequester: LegacyStoragePermissionRequester? = legacyStoragePermissionRequester
@@ -883,6 +889,11 @@ class WebViewDownloadHelper
                 throw IOException("Insecure HTTP disallowed by Web App policy")
             }
 
+            val requiresActivityBeforeHeaders = !useMediaStore && !hasLegacyStoragePermission()
+            if (requiresActivityBeforeHeaders && disposed.get()) {
+                return@withContext
+            }
+
             var currentUrl = urlStr.trim()
             var connection: HttpURLConnection? = null
             var redirectCount = 0
@@ -899,7 +910,7 @@ class WebViewDownloadHelper
                     }
 
                     val conn =
-                        (parsedUrl.openConnection() as HttpURLConnection).apply {
+                        connectionOpener(parsedUrl).apply {
                             connectTimeout = CONNECT_TIMEOUT_MS
                             readTimeout = READ_TIMEOUT_MS
                             instanceFollowRedirects = false
@@ -919,8 +930,22 @@ class WebViewDownloadHelper
                             }
                         }
                     connection = conn
+                    if (requiresActivityBeforeHeaders) {
+                        activityBoundConnections.add(conn)
+                        if (disposed.get()) {
+                            return@withContext
+                        }
+                    }
 
-                    val responseCode = conn.responseCode
+                    val responseCode =
+                        try {
+                            conn.responseCode
+                        } catch (e: Exception) {
+                            if (requiresActivityBeforeHeaders && disposed.get()) {
+                                return@withContext
+                            }
+                            throw e
+                        }
                     if (allowCookies) {
                         propagateSetCookies(currentUrl, conn)
                     }
@@ -938,6 +963,7 @@ class WebViewDownloadHelper
                             } else {
                                 URL(parsedUrl, location).toString()
                             }
+                        activityBoundConnections.remove(conn)
                         conn.disconnect()
                         connection = null
                         currentUrl = nextUrl
@@ -974,11 +1000,20 @@ class WebViewDownloadHelper
                     pruneStaleStageFiles(stageDir)
                     val stagedPdf = createUniqueStagedPdfFile(stageDir, resolvedFileName)
                     val tempFile = File(stageDir, "${UUID.randomUUID()}.tmp")
+                    activityBoundConnections.add(conn)
                     try {
+                        if (disposed.get()) {
+                            return@withContext
+                        }
                         conn.inputStream.use { input ->
                             FileOutputStream(tempFile).use { output ->
-                                copyStream(input, output, MAX_PDF_VIEWER_BYTES)
+                                copyStream(input, output, MAX_PDF_VIEWER_BYTES) { disposed.get() }
                             }
+                        }
+                        if (disposed.get()) {
+                            WebViewFileChooserHelper.deleteQuietly(tempFile)
+                            WebViewFileChooserHelper.deleteQuietly(stagedPdf)
+                            return@withContext
                         }
                         if (!tempFile.renameTo(stagedPdf)) {
                             tempFile.copyTo(stagedPdf, overwrite = true)
@@ -988,7 +1023,12 @@ class WebViewDownloadHelper
                     } catch (e: Exception) {
                         WebViewFileChooserHelper.deleteQuietly(tempFile)
                         WebViewFileChooserHelper.deleteQuietly(stagedPdf)
+                        if (disposed.get()) {
+                            return@withContext
+                        }
                         throw e
+                    } finally {
+                        activityBoundConnections.remove(conn)
                     }
                 } else {
                     if (!useMediaStore && !hasLegacyStoragePermission()) {
@@ -996,23 +1036,38 @@ class WebViewDownloadHelper
                         if (disposed.get() || requester == null) {
                             conn.disconnect()
                             connection = null
+                            if (disposed.get()) {
+                                return@withContext
+                            }
                             throw IOException("Storage permission required to save download to public Downloads")
                         }
                         val stageDir = getStageDir()
                         pruneStaleStageFiles(stageDir)
                         val stagedTempFile = File(stageDir, "${UUID.randomUUID()}.tmp")
+                        activityBoundConnections.add(conn)
                         try {
+                            if (disposed.get()) {
+                                return@withContext
+                            }
                             conn.inputStream.use { input ->
                                 FileOutputStream(stagedTempFile).use { output ->
-                                    copyStream(input, output, Long.MAX_VALUE)
+                                    copyStream(input, output, Long.MAX_VALUE) { disposed.get() }
                                 }
                             }
                         } catch (e: Exception) {
                             WebViewFileChooserHelper.deleteQuietly(stagedTempFile)
+                            if (disposed.get()) {
+                                return@withContext
+                            }
                             throw e
                         } finally {
+                            activityBoundConnections.remove(conn)
                             conn.disconnect()
                             connection = null
+                        }
+                        if (disposed.get()) {
+                            WebViewFileChooserHelper.deleteQuietly(stagedTempFile)
+                            return@withContext
                         }
                         requestLegacyStoragePermissionAndPublishStagedFile(
                             tempFile = stagedTempFile,
@@ -1035,7 +1090,10 @@ class WebViewDownloadHelper
                     notifySuccess(resolvedFileName, finalMime, savedUri)
                 }
             } finally {
-                connection?.disconnect()
+                connection?.let {
+                    activityBoundConnections.remove(it)
+                    it.disconnect()
+                }
             }
         }
 
@@ -1121,28 +1179,22 @@ class WebViewDownloadHelper
             maxBytes: Long,
         ) {
             downloadScope.launch(mainDispatcher) {
-                val activeRequester = permissionRequester
-                if (disposed.get() || activeRequester == null) {
-                    WebViewFileChooserHelper.deleteQuietly(tempFile)
-                    notifyFailure()
-                    return@launch
-                }
-                activeRequester.requestPermission(
+                val settled = AtomicBoolean(false)
+                val handleGranted =
                     Runnable {
+                        if (!settled.compareAndSet(false, true)) return@Runnable
                         downloadScope.launch(ioDispatcher) {
                             try {
                                 if (!hasLegacyStoragePermission()) {
                                     throw IOException("Storage permission required to save download to public Downloads")
                                 }
                                 val savedUri =
-                                    FileInputStream(tempFile).use { input ->
-                                        saveInputStreamToPublicDownloads(
-                                            fileName = fileName,
-                                            mimeType = mimeType,
-                                            input = input,
-                                            maxBytes = maxBytes,
-                                        )
-                                    }
+                                    publishStagedFileToPublicDownloads(
+                                        stagedFile = tempFile,
+                                        fileName = fileName,
+                                        mimeType = mimeType,
+                                        maxBytes = maxBytes,
+                                    )
                                 notifySuccess(fileName, mimeType, savedUri)
                             } catch (e: Exception) {
                                 Timber.w(e, "Failed to save download after storage permission grant")
@@ -1151,12 +1203,24 @@ class WebViewDownloadHelper
                                 WebViewFileChooserHelper.deleteQuietly(tempFile)
                             }
                         }
-                    },
+                    }
+                val handleDenied =
                     Runnable {
+                        if (!settled.compareAndSet(false, true)) return@Runnable
                         WebViewFileChooserHelper.deleteQuietly(tempFile)
                         notifyFailure()
-                    },
-                )
+                    }
+                val activeRequester = permissionRequester
+                if (disposed.get() || activeRequester == null) {
+                    handleDenied.run()
+                    return@launch
+                }
+                try {
+                    activeRequester.requestPermission(handleGranted, handleDenied)
+                } catch (e: Exception) {
+                    Timber.w(e, "Failed to request legacy storage permission")
+                    handleDenied.run()
+                }
             }
         }
 
@@ -1198,18 +1262,87 @@ class WebViewDownloadHelper
 
                 val savedUri =
                     try {
-                        FileInputStream(tempFile).use { input ->
-                            saveInputStreamToPublicDownloads(
-                                fileName = fileName,
-                                mimeType = mimeType,
-                                input = input,
-                                maxBytes = MAX_BLOB_BYTES,
-                            )
-                        }
+                        publishStagedFileToPublicDownloads(
+                            stagedFile = tempFile,
+                            fileName = fileName,
+                            mimeType = mimeType,
+                            maxBytes = MAX_BLOB_BYTES,
+                        )
                     } finally {
                         WebViewFileChooserHelper.deleteQuietly(tempFile)
                     }
                 notifySuccess(fileName, mimeType, savedUri)
+            }
+        }
+
+        @VisibleForTesting
+        internal fun publishStagedFileToPublicDownloads(
+            stagedFile: File,
+            fileName: String,
+            mimeType: String,
+            maxBytes: Long = Long.MAX_VALUE,
+        ): Uri? {
+            if (!stagedFile.isFile) {
+                throw IOException("Staged download file does not exist: ${stagedFile.absolutePath}")
+            }
+            if (stagedFile.length() > maxBytes) {
+                throw IOException("Download exceeds maximum allowed size of $maxBytes bytes")
+            }
+            if (useMediaStore && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val uri =
+                    FileInputStream(stagedFile).use { input ->
+                        saveInputStreamToPublicDownloads(
+                            fileName = fileName,
+                            mimeType = mimeType,
+                            input = input,
+                            maxBytes = maxBytes,
+                        )
+                    }
+                WebViewFileChooserHelper.deleteQuietly(stagedFile)
+                return uri
+            }
+            if (!hasLegacyStoragePermission()) {
+                throw IOException("Storage permission required to save download to public Downloads")
+            }
+            val downloadsDir = legacyDownloadsDirProvider()
+            if (!downloadsDir.exists() && !downloadsDir.mkdirs() && !downloadsDir.isDirectory) {
+                throw IOException("Could not create Downloads directory: ${downloadsDir.absolutePath}")
+            }
+            val normalizedMime =
+                Utility.normalizeMimeType(mimeType).ifEmpty { "application/octet-stream" }
+            var reservedDestFile: File? = null
+            try {
+                var movedDirectly = false
+                val destFile =
+                    synchronized(LEGACY_DOWNLOAD_PUBLISH_LOCK) {
+                        val reserved = reserveUniqueDestinationFile(downloadsDir, fileName)
+                        reservedDestFile = reserved
+                        movedDirectly = moveFile(stagedFile, reserved)
+                        reserved
+                    }
+                if (!movedDirectly) {
+                    FileInputStream(stagedFile).use { input ->
+                        FileOutputStream(destFile).use { output ->
+                            copyStream(input, output, maxBytes)
+                        }
+                    }
+                    WebViewFileChooserHelper.deleteQuietly(stagedFile)
+                }
+                reservedDestFile = null
+                try {
+                    MediaScannerConnection.scanFile(
+                        appContext,
+                        arrayOf(destFile.absolutePath),
+                        arrayOf(normalizedMime),
+                        null,
+                    )
+                } catch (_: Exception) {
+                    // Best effort media scan
+                }
+                return null
+            } catch (e: Exception) {
+                WebViewFileChooserHelper.deleteQuietly(reservedDestFile)
+                throw e
             }
         }
 
@@ -1329,11 +1462,18 @@ class WebViewDownloadHelper
             input: InputStream,
             output: OutputStream,
             maxBytes: Long,
+            shouldCancel: () -> Boolean = { false },
         ) {
             val buffer = ByteArray(16_384)
             var total = 0L
             var read: Int
+            if (shouldCancel()) {
+                throw CancellationException("Transfer cancelled on disposal")
+            }
             while (input.read(buffer).also { read = it } != -1) {
+                if (shouldCancel()) {
+                    throw CancellationException("Transfer cancelled on disposal")
+                }
                 total += read
                 if (total > maxBytes) {
                     throw IOException("Download exceeds maximum allowed size of $maxBytes bytes")
@@ -1554,6 +1694,19 @@ class WebViewDownloadHelper
             jsBridgeAttached = false
             permissionRequester = null
             activityScope.cancel()
+            val connectionsToDisconnect = activityBoundConnections.toList()
+            activityBoundConnections.clear()
+            if (connectionsToDisconnect.isNotEmpty()) {
+                downloadScope.launch(ioDispatcher) {
+                    connectionsToDisconnect.forEach { conn ->
+                        try {
+                            conn.disconnect()
+                        } catch (_: Exception) {
+                            // Best effort disconnect on disposal
+                        }
+                    }
+                }
+            }
             activeTransfers.keys.toList().forEach { id ->
                 abortBlobTransfer(id, "Disposed", notifyUser = false)
             }
