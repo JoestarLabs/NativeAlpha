@@ -4,7 +4,6 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.ActivityManager;
 import android.app.Application;
-import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -18,7 +17,6 @@ import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.LayoutInflater;
@@ -79,11 +77,12 @@ import com.cylonid.nativealpha.util.LocaleUtils;
 import com.cylonid.nativealpha.util.NotificationUtils;
 import com.cylonid.nativealpha.util.ShortcutIconUtils;
 import com.cylonid.nativealpha.util.Utility;
+import com.cylonid.nativealpha.util.WebViewDownloadHelper;
+import com.cylonid.nativealpha.util.WebViewFileChooserHelper;
 import com.cylonid.nativealpha.util.WebViewLauncher;
 import com.google.android.material.snackbar.Snackbar;
 
-import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
@@ -150,19 +149,28 @@ public class WebViewActivity extends AppCompatActivity
 			this.successCallback = successCallback;
 		}
 	}
-	private DownloadManager.Request dl_request = null;
+	private WebViewDownloadHelper downloadHelper;
+	private Runnable pendingStoragePermissionAction = null;
+	private Uri pendingCameraCaptureUri = null;
+	private File pendingCameraCaptureFile = null;
+	private WebChromeClient.FileChooserParams pendingFileChooserParams = null;
 	private Map<String, String> CUSTOM_HEADERS;
 	protected ValueCallback<Uri[]> filePathCallback;
 	private final ActivityResultLauncher<Intent> fileChooserLauncher = registerForActivityResult(
 			new ActivityResultContracts.StartActivityForResult(), result -> {
-				if (filePathCallback != null) {
-					if (result.getResultCode() == RESULT_OK && result.getData() != null) {
-						filePathCallback.onReceiveValue(WebChromeClient.FileChooserParams
-								.parseResult(result.getResultCode(), result.getData()));
-					} else {
-						filePathCallback.onReceiveValue(null);
-					}
-					filePathCallback = null;
+				ValueCallback<Uri[]> callback = filePathCallback;
+				Uri cameraUri = pendingCameraCaptureUri;
+				File cameraFile = pendingCameraCaptureFile;
+				filePathCallback = null;
+				pendingCameraCaptureUri = null;
+				pendingCameraCaptureFile = null;
+				pendingFileChooserParams = null;
+				if (callback != null) {
+					Uri[] uris = WebViewFileChooserHelper.parseFileChooserResult(result.getResultCode(),
+							result.getData(), cameraUri, cameraFile);
+					callback.onReceiveValue(uris);
+				} else {
+					WebViewFileChooserHelper.deleteQuietly(cameraFile);
 				}
 			});
 
@@ -415,11 +423,14 @@ public class WebViewActivity extends AppCompatActivity
 		wv.getSettings().setSafeBrowsingEnabled(false);
 		wv.getSettings().setDomStorageEnabled(true);
 		wv.getSettings().setAllowFileAccess(true);
+		wv.getSettings().setAllowContentAccess(true);
 		wv.getSettings().setBlockNetworkLoads(false);
 		// wv.getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
 		this.setDarkModeIfNeeded();
 
 		wv.getSettings().setJavaScriptEnabled(webapp.isAllowJs());
+		downloadHelper = new WebViewDownloadHelper(this);
+		downloadHelper.attachToWebView(wv, webapp.isAllowJs());
 
 		CookieManager.getInstance().setAcceptCookie(webapp.isAllowCookies());
 		CookieManager.getInstance().setAcceptThirdPartyCookies(wv, webapp.isAllowThirdPartyCookies());
@@ -459,92 +470,7 @@ public class WebViewActivity extends AppCompatActivity
 			return true;
 		});
 
-		wv.setDownloadListener((dl_url, userAgent, contentDisposition, mimeType, contentLength) -> {
-			String file_name = Utility.getFileNameFromDownload(dl_url, contentDisposition, mimeType);
-			boolean isPdf = (mimeType != null && mimeType.equalsIgnoreCase("application/pdf"))
-					|| (file_name != null && file_name.toLowerCase(Locale.ROOT).endsWith(".pdf"))
-					|| (dl_url != null && dl_url.toLowerCase(Locale.ROOT).split("\\?")[0].endsWith(".pdf"));
-
-			String targetUrl = decodeBlobUrlIfNeeded(dl_url);
-
-			if (isPdf && webapp != null && webapp.isUseBuiltinPdfViewer() && isSupportedPdfScheme(targetUrl)) {
-				if (isHttpUrl(targetUrl) && !webapp.isAllowHttp()) {
-					loadURL(wv, targetUrl);
-					return;
-				}
-				String cookie = CookieManager.getInstance().getCookie(targetUrl);
-				Intent intent = new Intent(WebViewActivity.this,
-						com.cylonid.nativealpha.activities.PdfViewerActivity.class);
-				intent.putExtra(com.cylonid.nativealpha.activities.PdfViewerActivity.EXTRA_PDF_URL, targetUrl);
-				intent.putExtra(com.cylonid.nativealpha.activities.PdfViewerActivity.EXTRA_FILE_NAME, file_name);
-				intent.putExtra(com.cylonid.nativealpha.activities.PdfViewerActivity.EXTRA_USER_AGENT, userAgent);
-				intent.putExtra(com.cylonid.nativealpha.activities.PdfViewerActivity.EXTRA_COOKIE, cookie);
-				intent.putExtra(com.cylonid.nativealpha.activities.PdfViewerActivity.EXTRA_WEBAPP_ID, webappID);
-				intent.putExtra(com.cylonid.nativealpha.activities.PdfViewerActivity.EXTRA_ALLOW_HTTP,
-						webapp.isAllowHttp());
-				startActivity(intent);
-			} else if (isPdf) {
-				Intent i = new Intent(Intent.ACTION_VIEW);
-				i.setDataAndType(Uri.parse(dl_url), "application/pdf");
-				try {
-					startActivity(i);
-				} catch (ActivityNotFoundException e) {
-					i.setData(Uri.parse(dl_url));
-					try {
-						startActivity(i);
-					} catch (Exception ex) {
-						Timber.e(ex, "Failed to launch external PDF viewer");
-					}
-				}
-			} else {
-				if (targetUrl != null && !targetUrl.isEmpty()) {
-					DownloadManager.Request request;
-					try {
-						request = new DownloadManager.Request(Uri.parse(targetUrl));
-					} catch (Exception e) {
-						NotificationUtils.showInfoSnackbar(this, getString(R.string.file_download_failed),
-								Snackbar.LENGTH_SHORT);
-						return;
-					}
-					file_name = Utility.getFileNameFromDownload(targetUrl, contentDisposition, mimeType);
-
-					request.setMimeType(mimeType);
-					request.addRequestHeader("cookie", CookieManager.getInstance().getCookie(targetUrl));
-					request.addRequestHeader("User-Agent", userAgent);
-					request.setTitle(file_name);
-					request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-					request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, file_name);
-
-					DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
-
-					if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-						String[] perms = {Manifest.permission.WRITE_EXTERNAL_STORAGE,
-								Manifest.permission.READ_EXTERNAL_STORAGE};
-						if (!EasyPermissions.hasPermissions(WebViewActivity.this, perms)) {
-							dl_request = request;
-							EasyPermissions.requestPermissions(WebViewActivity.this,
-									getString(R.string.permission_storage_rationale), Const.PERMISSION_RC_STORAGE,
-									perms);
-						} else {
-							if (dm != null) {
-								dm.enqueue(request);
-								NotificationUtils.showInfoSnackbar(this, getString(R.string.file_download),
-										Snackbar.LENGTH_SHORT);
-							}
-						}
-					}
-					// No storage permission needed for Android 10+
-					if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-						if (dm != null) {
-							dm.enqueue(request);
-							NotificationUtils.showInfoSnackbar(this, getString(R.string.file_download),
-									Snackbar.LENGTH_SHORT);
-						}
-					}
-				}
-
-			}
-		});
+		wv.setDownloadListener(this::handleDownloadRequest);
 		wv.setOnTouchListener(new View.OnTouchListener() {
 			private int mode = NONE;
 			private float startX;
@@ -946,9 +872,11 @@ public class WebViewActivity extends AppCompatActivity
 		if (reload_handler != null) {
 			reload_handler.removeCallbacksAndMessages(null);
 		}
-		if (filePathCallback != null) {
-			filePathCallback.onReceiveValue(null);
-			filePathCallback = null;
+		cancelPendingFileChooser();
+		pendingStoragePermissionAction = null;
+		if (downloadHelper != null) {
+			downloadHelper.dispose(wv);
+			downloadHelper = null;
 		}
 		if (wv != null) {
 			ViewGroup parent = (ViewGroup) wv.getParent();
@@ -962,18 +890,97 @@ public class WebViewActivity extends AppCompatActivity
 		super.onDestroy();
 	}
 
-	@Nullable
-	private static String decodeBlobUrlIfNeeded(@Nullable String url) {
-		if (url == null || !url.startsWith("blob:")) {
-			return url;
+	private void handleDownloadRequest(@Nullable String dlUrl, @Nullable String userAgent,
+			@Nullable String contentDisposition, @Nullable String mimeType, long contentLength) {
+		if (dlUrl == null || dlUrl.trim().isEmpty()) {
+			NotificationUtils.showInfoSnackbar(this, getString(R.string.file_download_failed), Snackbar.LENGTH_SHORT);
+			return;
 		}
-		String stripped = url.substring("blob:".length());
+		if (isHttpUrl(dlUrl) && webapp != null && !webapp.isAllowHttp()) {
+			loadURL(wv, dlUrl);
+			return;
+		}
+		if (downloadHelper == null) {
+			return;
+		}
+
+		String predictedFileName = Utility.getFileNameFromDownload(dlUrl, contentDisposition, mimeType);
+		boolean willOpenInPdfViewer = webapp != null && webapp.isUseBuiltinPdfViewer()
+				&& WebViewDownloadHelper.isPdfDownload(dlUrl, predictedFileName, mimeType);
+		boolean allowCookies = webapp != null && webapp.isAllowCookies();
+		boolean allowHttp = webapp != null && webapp.isAllowHttp();
+		boolean useBuiltinPdfViewer = webapp != null && webapp.isUseBuiltinPdfViewer();
+		String pageUrl = wv != null ? wv.getUrl() : null;
+
+		Runnable startAction = () -> {
+			if (downloadHelper != null) {
+				downloadHelper.startDownload(wv, dlUrl, pageUrl, userAgent, contentDisposition, mimeType, allowCookies,
+						allowHttp, useBuiltinPdfViewer, webappID);
+			}
+		};
+
+		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !willOpenInPdfViewer) {
+			String[] perms = {Manifest.permission.WRITE_EXTERNAL_STORAGE, Manifest.permission.READ_EXTERNAL_STORAGE};
+			if (!EasyPermissions.hasPermissions(WebViewActivity.this, perms)) {
+				pendingStoragePermissionAction = startAction;
+				EasyPermissions.requestPermissions(WebViewActivity.this,
+						getString(R.string.permission_storage_rationale), Const.PERMISSION_RC_STORAGE, perms);
+				return;
+			}
+		}
+
+		startAction.run();
+	}
+
+	private void cancelPendingFileChooser() {
+		if (filePathCallback != null) {
+			filePathCallback.onReceiveValue(null);
+			filePathCallback = null;
+		}
+		WebViewFileChooserHelper.deleteQuietly(pendingCameraCaptureFile);
+		pendingCameraCaptureFile = null;
+		pendingCameraCaptureUri = null;
+		pendingFileChooserParams = null;
+	}
+
+	private boolean launchCameraFileChooser(@Nullable WebChromeClient.FileChooserParams params, boolean isVideo) {
+		WebViewFileChooserHelper.CameraCaptureRequest request = WebViewFileChooserHelper
+				.createCameraCaptureRequest(this, isVideo);
+		if (request == null) {
+			return false;
+		}
+		pendingCameraCaptureUri = request.getUri();
+		pendingCameraCaptureFile = request.getFile();
 		try {
-			return URLDecoder.decode(stripped, StandardCharsets.UTF_8.name());
+			fileChooserLauncher.launch(request.getIntent());
+			return true;
 		} catch (Exception e) {
-			Timber.e(e, "Failed to decode blob download URL");
-			return stripped;
+			Timber.w(e, "Failed to launch camera capture intent");
+			WebViewFileChooserHelper.deleteQuietly(pendingCameraCaptureFile);
+			pendingCameraCaptureFile = null;
+			pendingCameraCaptureUri = null;
+			return false;
 		}
+	}
+
+	private void launchContentFileChooser(@Nullable WebChromeClient.FileChooserParams params) {
+		List<Intent> candidateIntents = WebViewFileChooserHelper.buildPickerIntents(params);
+		for (int i = 0; i < candidateIntents.size(); i++) {
+			try {
+				fileChooserLauncher.launch(candidateIntents.get(i));
+				return;
+			} catch (ActivityNotFoundException e) {
+				if (i == candidateIntents.size() - 1) {
+					Timber.w(e, "No activity found to handle file chooser intent");
+				}
+			} catch (Exception e) {
+				Timber.w(e, "Failed to launch file chooser intent");
+				break;
+			}
+		}
+		NotificationUtils.showInfoSnackbar(WebViewActivity.this, getString(R.string.no_filemanager),
+				Snackbar.LENGTH_LONG);
+		cancelPendingFileChooser();
 	}
 
 	private void startExternalActivitySafely(@NonNull Intent intent) {
@@ -1180,14 +1187,21 @@ public class WebViewActivity extends AppCompatActivity
 			processNextPendingWebResource(token);
 		}
 		if (requestCode == Const.PERMISSION_RC_STORAGE) {
-			if (dl_request != null) {
-				DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
-				if (dm != null) {
-					dm.enqueue(dl_request);
-					NotificationUtils.showInfoSnackbar(this, getString(R.string.file_download), Snackbar.LENGTH_SHORT);
+			Runnable action = pendingStoragePermissionAction;
+			pendingStoragePermissionAction = null;
+			if (action != null) {
+				action.run();
+			}
+		}
+		if (requestCode == Const.PERMISSION_CAMERA_FILE_CHOOSER) {
+			WebChromeClient.FileChooserParams params = pendingFileChooserParams;
+			pendingFileChooserParams = null;
+			if (filePathCallback != null) {
+				boolean isVideoOnly = params != null
+						&& WebViewFileChooserHelper.resolveAcceptTypes(params.getAcceptTypes()).isVideoOnly();
+				if (!launchCameraFileChooser(params, isVideoOnly)) {
+					launchContentFileChooser(params);
 				}
-				dl_request = null;
-
 			}
 		}
 	}
@@ -1204,6 +1218,17 @@ public class WebViewActivity extends AppCompatActivity
 			pendingWebOsRequestCode = -1;
 			pendingWebOsResource = null;
 			processNextPendingWebResource(token);
+		}
+		if (requestCode == Const.PERMISSION_RC_STORAGE) {
+			pendingStoragePermissionAction = null;
+			NotificationUtils.showInfoSnackbar(this, getString(R.string.file_download_failed), Snackbar.LENGTH_SHORT);
+		}
+		if (requestCode == Const.PERMISSION_CAMERA_FILE_CHOOSER) {
+			WebChromeClient.FileChooserParams params = pendingFileChooserParams;
+			pendingFileChooserParams = null;
+			if (filePathCallback != null) {
+				launchContentFileChooser(params);
+			}
 		}
 	}
 
@@ -1402,18 +1427,29 @@ public class WebViewActivity extends AppCompatActivity
 		@Override
 		public boolean onShowFileChooser(WebView webView, ValueCallback<Uri[]> pFilePathCallback,
 				WebChromeClient.FileChooserParams fileChooserParams) {
+			cancelPendingFileChooser();
+			if (pFilePathCallback == null) {
+				return false;
+			}
 			filePathCallback = pFilePathCallback;
-			try {
-				Intent intent = fileChooserParams.createIntent();
-				fileChooserLauncher.launch(intent);
-			} catch (Exception e) {
-				NotificationUtils.showInfoSnackbar(WebViewActivity.this, getString(R.string.no_filemanager),
-						Snackbar.LENGTH_LONG);
-				if (filePathCallback != null) {
-					filePathCallback.onReceiveValue(null);
-					filePathCallback = null;
+
+			if (fileChooserParams != null && fileChooserParams.isCaptureEnabled()) {
+				WebViewFileChooserHelper.ResolvedAcceptTypes resolved = WebViewFileChooserHelper
+						.resolveAcceptTypes(fileChooserParams.getAcceptTypes());
+				if (resolved.getAcceptsImages() || resolved.isVideoOnly()) {
+					if (!EasyPermissions.hasPermissions(WebViewActivity.this, Manifest.permission.CAMERA)) {
+						pendingFileChooserParams = fileChooserParams;
+						ActivityCompat.requestPermissions(WebViewActivity.this,
+								new String[]{Manifest.permission.CAMERA}, Const.PERMISSION_CAMERA_FILE_CHOOSER);
+						return true;
+					}
+					if (launchCameraFileChooser(fileChooserParams, resolved.isVideoOnly())) {
+						return true;
+					}
 				}
 			}
+
+			launchContentFileChooser(fileChooserParams);
 			return true;
 		}
 
@@ -1574,6 +1610,9 @@ public class WebViewActivity extends AppCompatActivity
 						  }
 						})();
 						""", null);
+				if (downloadHelper != null && webapp != null && webapp.isAllowJs()) {
+					downloadHelper.ensureBlobHookInjected(view);
+				}
 			}
 			super.onPageFinished(view, url);
 		}
@@ -1586,6 +1625,9 @@ public class WebViewActivity extends AppCompatActivity
 				}
 			} catch (Throwable t) {
 				Timber.e(t, "Error performing adblock script");
+			}
+			if (downloadHelper != null && webapp != null && webapp.isAllowJs()) {
+				downloadHelper.ensureBlobHookInjected(view);
 			}
 			super.onPageStarted(view, url, favicon);
 		}

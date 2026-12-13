@@ -7,6 +7,7 @@ import android.widget.TextView
 import android.widget.Toast
 import com.cylonid.nativealpha.R
 import com.google.android.material.snackbar.Snackbar
+import timber.log.Timber
 
 object NotificationUtils {
     @JvmStatic
@@ -36,23 +37,27 @@ object NotificationUtils {
     ) {
         if (activity.isFinishing || activity.isDestroyed) return
         val contentView = activity.findViewById<View>(android.R.id.content) ?: return
-        val snackbar =
-            Snackbar.make(
-                contentView,
-                msg,
-                duration,
-            )
+        try {
+            val snackbar =
+                Snackbar.make(
+                    contentView,
+                    msg,
+                    duration,
+                )
 
-        snackbar.setAction(
-            activity.getString(R.string.ok),
-        ) { snackbar.dismiss() }
+            snackbar.setAction(
+                activity.getString(R.string.ok),
+            ) { snackbar.dismiss() }
 
-        val tv =
-            snackbar.view.findViewById<TextView>(
-                com.google.android.material.R.id.snackbar_text,
-            )
-        tv?.maxLines = 10
-        snackbar.show()
+            val tv =
+                snackbar.view.findViewById<TextView>(
+                    com.google.android.material.R.id.snackbar_text,
+                )
+            tv?.maxLines = 10
+            snackbar.show()
+        } catch (e: Exception) {
+            Timber.w(e, "Failed to show info snackbar")
+        }
     }
 
     @JvmStatic
@@ -65,23 +70,27 @@ object NotificationUtils {
     ) {
         if (activity.isFinishing || activity.isDestroyed) return
         val contentView = activity.findViewById<View>(android.R.id.content) ?: return
-        val snackbar =
-            Snackbar.make(
-                contentView,
-                msg,
-                duration,
-            )
+        try {
+            val snackbar =
+                Snackbar.make(
+                    contentView,
+                    msg,
+                    duration,
+                )
 
-        snackbar.setAction(actionLabel) {
-            snackbar.dismiss()
-            onAction.run()
+            snackbar.setAction(actionLabel) {
+                snackbar.dismiss()
+                onAction.run()
+            }
+
+            val tv =
+                snackbar.view.findViewById<TextView>(
+                    com.google.android.material.R.id.snackbar_text,
+                )
+            tv?.maxLines = 10
+            snackbar.show()
+        } catch (e: Exception) {
+            Timber.w(e, "Failed to show action snackbar")
         }
-
-        val tv =
-            snackbar.view.findViewById<TextView>(
-                com.google.android.material.R.id.snackbar_text,
-            )
-        tv?.maxLines = 10
-        snackbar.show()
     }
 }

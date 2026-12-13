@@ -5,6 +5,7 @@ import android.webkit.MimeTypeMap;
 import android.webkit.URLUtil;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import java.io.UnsupportedEncodingException;
 import java.net.URLDecoder;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
@@ -298,7 +299,15 @@ public final class Utility {
 	@NonNull
 	public static String decodePercentEncoded(@NonNull String value, @NonNull Charset charset) {
 		String plusSafe = value.replace("+", "%2B");
-		return URLDecoder.decode(plusSafe, charset);
+		try {
+			return URLDecoder.decode(plusSafe, charset.name());
+		} catch (UnsupportedEncodingException e) {
+			try {
+				return URLDecoder.decode(plusSafe, StandardCharsets.UTF_8.name());
+			} catch (UnsupportedEncodingException ignored) {
+				return value;
+			}
+		}
 	}
 
 	private static boolean isHttpOrHttpsUrl(@Nullable String url) {
