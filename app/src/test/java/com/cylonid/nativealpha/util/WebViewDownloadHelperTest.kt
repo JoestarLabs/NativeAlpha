@@ -12,9 +12,12 @@ import android.util.Base64
 import androidx.test.core.app.ApplicationProvider
 import com.cylonid.nativealpha.activities.PdfViewerActivity
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -38,7 +41,9 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.HttpURLConnection
 import java.net.InetSocketAddress
+import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
@@ -720,19 +725,19 @@ class WebViewDownloadHelperTest {
                 useBuiltinPdfViewer = true,
             )
 
+            val shadowActivity = Shadows.shadowOf(activity)
             assertTrue(helper.jsBridge.onBlobStart("tx-pdf-unique-1", "application/pdf", "report", pdf1Bytes.size.toLong()))
             assertTrue(helper.jsBridge.onBlobChunk("tx-pdf-unique-1", 0, Base64.encodeToString(pdf1Bytes, Base64.NO_WRAP)))
             helper.jsBridge.onBlobComplete("tx-pdf-unique-1")
+            val firstIntent = shadowActivity.nextStartedActivity
+            assertNotNull(firstIntent)
 
             assertTrue(helper.jsBridge.onBlobStart("tx-pdf-unique-2", "application/pdf", "report", pdf2Bytes.size.toLong()))
             assertTrue(helper.jsBridge.onBlobChunk("tx-pdf-unique-2", 0, Base64.encodeToString(pdf2Bytes, Base64.NO_WRAP)))
             helper.jsBridge.onBlobComplete("tx-pdf-unique-2")
-
-            val shadowActivity = Shadows.shadowOf(activity)
-            val firstIntent = shadowActivity.nextStartedActivity
             val secondIntent = shadowActivity.nextStartedActivity
-            assertNotNull(firstIntent)
             assertNotNull(secondIntent)
+            assertNull(shadowActivity.nextStartedActivity)
 
             val firstUriStr = firstIntent!!.getStringExtra(PdfViewerActivity.EXTRA_PDF_URL)
             val secondUriStr = secondIntent!!.getStringExtra(PdfViewerActivity.EXTRA_PDF_URL)
@@ -744,9 +749,8 @@ class WebViewDownloadHelperTest {
 
             val firstRead = context.contentResolver.openInputStream(Uri.parse(firstUriStr))!!.use { it.readBytes() }
             val secondRead = context.contentResolver.openInputStream(Uri.parse(secondUriStr))!!.use { it.readBytes() }
-            val payloads = listOf(firstRead, secondRead)
-            assertTrue(payloads.any { it.contentEquals(pdf1Bytes) })
-            assertTrue(payloads.any { it.contentEquals(pdf2Bytes) })
+            assertArrayEquals(pdf1Bytes, firstRead)
+            assertArrayEquals(pdf2Bytes, secondRead)
         } finally {
             helper.dispose(null)
         }
@@ -1129,26 +1133,300 @@ class WebViewDownloadHelperTest {
         }
     }
 
+    @Test
+    fun publishStagedFileToPublicDownloads_movesWhenSupportedAndFallsBackToCheckedCopy() {
+        val downloadsDir = File(context.cacheDir, "legacy_dl_${System.nanoTime()}").apply { mkdirs() }
+        val stageDir = File(context.cacheDir, "legacy_stage_${System.nanoTime()}").apply { mkdirs() }
+        val moveCalls = AtomicInteger(0)
+        val helperWithMove =
+            createDirectHelper(
+                useMediaStore = false,
+                legacyDownloadsDirProvider = { downloadsDir },
+                hasLegacyStoragePermission = { true },
+                moveFile = { src, dst ->
+                    moveCalls.incrementAndGet()
+                    src.renameTo(dst)
+                },
+            )
+        val fallbackMoveCalls = AtomicInteger(0)
+        val helperWithFallback =
+            createDirectHelper(
+                useMediaStore = false,
+                legacyDownloadsDirProvider = { downloadsDir },
+                hasLegacyStoragePermission = { true },
+                moveFile = { _, _ ->
+                    fallbackMoveCalls.incrementAndGet()
+                    false
+                },
+            )
+        try {
+            val payload1 = "zero-copy-move-payload".toByteArray(StandardCharsets.UTF_8)
+            val staged1 = File(stageDir, "stage1.tmp").apply { writeBytes(payload1) }
+            val uri1 = helperWithMove.publishStagedFileToPublicDownloads(staged1, "zero-copy.bin", "application/octet-stream")
+            assertNull(uri1)
+            assertEquals(1, moveCalls.get())
+            assertFalse(staged1.exists())
+            val dest1 = File(downloadsDir, "zero-copy.bin")
+            assertTrue(dest1.exists())
+            assertArrayEquals(payload1, dest1.readBytes())
+
+            val payload2 = "cross-fs-fallback-payload".toByteArray(StandardCharsets.UTF_8)
+            val staged2 = File(stageDir, "stage2.tmp").apply { writeBytes(payload2) }
+            val uri2 = helperWithFallback.publishStagedFileToPublicDownloads(staged2, "cross-fs.txt", "text/plain")
+            assertNull(uri2)
+            assertEquals(1, fallbackMoveCalls.get())
+            assertFalse(staged2.exists())
+            val dest2 = File(downloadsDir, "cross-fs.txt")
+            assertTrue(dest2.exists())
+            assertArrayEquals(payload2, dest2.readBytes())
+            assertEquals(setOf("zero-copy.bin", "cross-fs.txt"), downloadsDir.listFiles()?.map { it.name }?.toSet())
+
+            val oversized = File(stageDir, "oversized.tmp").apply { writeBytes(ByteArray(64) { 0x42 }) }
+            try {
+                helperWithFallback.publishStagedFileToPublicDownloads(
+                    stagedFile = oversized,
+                    fileName = "too-big.bin",
+                    mimeType = "application/octet-stream",
+                    maxBytes = 16L,
+                )
+                fail("Expected oversized staged publish to throw IOException")
+            } catch (e: IOException) {
+                assertTrue(e.message!!.contains("maximum allowed size"))
+            }
+            assertFalse(File(downloadsDir, "too-big.bin").exists())
+            assertEquals(setOf("zero-copy.bin", "cross-fs.txt"), downloadsDir.listFiles()?.map { it.name }?.toSet())
+        } finally {
+            helperWithMove.dispose(null)
+            helperWithFallback.dispose(null)
+            downloadsDir.deleteRecursively()
+            stageDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun downloadHttpInProcess_legacyPermissionStagingStopsAndCleansUpOnDispose() {
+        val downloadsDir = File(context.cacheDir, "dispose_dl_${System.nanoTime()}").apply { mkdirs() }
+        val stageDir = File(context.cacheDir, "webview_downloads").apply { mkdirs() }
+        stageDir.listFiles { file -> file.name.endsWith(".tmp") }?.forEach { it.delete() }
+
+        val secondReadEnteredLatch = CountDownLatch(1)
+        val disconnectLatch = CountDownLatch(1)
+        val disconnectCalled = AtomicBoolean(false)
+        val headersMap =
+            mutableMapOf(
+                "Content-Type" to mutableListOf("application/octet-stream"),
+                "Content-Disposition" to mutableListOf("attachment; filename=\"slow.bin\""),
+            )
+        val connectionOpener: (URL) -> HttpURLConnection = { url ->
+            object : HttpURLConnection(url) {
+                private val chunkBytes = "initial-chunk-".toByteArray(StandardCharsets.UTF_8)
+                private var offset = 0
+
+                override fun connect() = Unit
+
+                override fun usingProxy(): Boolean = false
+
+                override fun disconnect() {
+                    disconnectCalled.set(true)
+                    disconnectLatch.countDown()
+                }
+
+                override fun getResponseCode(): Int = HTTP_OK
+
+                override fun getHeaderField(name: String?): String? =
+                    headersMap.entries
+                        .firstOrNull { it.key.equals(name, ignoreCase = true) }
+                        ?.value
+                        ?.firstOrNull()
+
+                override fun getHeaderFields(): MutableMap<String, MutableList<String>> = headersMap
+
+                override fun getInputStream(): InputStream =
+                    object : InputStream() {
+                        override fun read(): Int {
+                            val single = ByteArray(1)
+                            return if (read(single, 0, 1) == -1) -1 else single[0].toInt() and 0xFF
+                        }
+
+                        override fun read(
+                            b: ByteArray,
+                            off: Int,
+                            len: Int,
+                        ): Int {
+                            if (offset < chunkBytes.size) {
+                                val count = minOf(len, chunkBytes.size - offset)
+                                System.arraycopy(chunkBytes, offset, b, off, count)
+                                offset += count
+                                return count
+                            }
+                            secondReadEnteredLatch.countDown()
+                            disconnectLatch.await(5, TimeUnit.SECONDS)
+                            if (disconnectCalled.get()) {
+                                throw IOException("Socket closed")
+                            }
+                            return -1
+                        }
+                    }
+            }
+        }
+
+        val promptCount = AtomicInteger(0)
+        val outcomes = CopyOnWriteArrayList<WebViewDownloadHelper.DownloadOutcome>()
+        val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val helper =
+            createDirectHelper(
+                ioDispatcher = Dispatchers.IO,
+                downloadScope = ioScope,
+                useMediaStore = false,
+                legacyDownloadsDirProvider = { downloadsDir },
+                hasLegacyStoragePermission = { false },
+                legacyStoragePermissionRequester =
+                    WebViewDownloadHelper.LegacyStoragePermissionRequester { _, onDenied ->
+                        promptCount.incrementAndGet()
+                        onDenied.run()
+                    },
+                outcomeListener = { outcomes.add(it) },
+                connectionOpener = connectionOpener,
+            )
+        val stagingDoneLatch = CountDownLatch(1)
+        val stagingError = AtomicReference<Throwable?>(null)
+        try {
+            ioScope.launch {
+                try {
+                    helper.downloadHttpInProcess(
+                        urlStr = "https://example.com/slow.bin",
+                        pageUrl = null,
+                        userAgent = null,
+                        contentDisposition = null,
+                        mimeType = "application/octet-stream",
+                        allowCookies = false,
+                        allowHttp = true,
+                        useBuiltinPdfViewer = false,
+                        webAppId = 1,
+                    )
+                } catch (t: Throwable) {
+                    stagingError.set(t)
+                } finally {
+                    stagingDoneLatch.countDown()
+                }
+            }
+
+            assertTrue(secondReadEnteredLatch.await(5, TimeUnit.SECONDS))
+            val tmpFiles = stageDir.listFiles { file -> file.name.endsWith(".tmp") }
+            assertTrue(
+                "Expected staged temp file to receive initial bytes before dispose",
+                tmpFiles != null && tmpFiles.any { it.length() > 0L },
+            )
+
+            helper.dispose(null)
+
+            assertTrue(
+                "Expected permission-dependent HTTP staging to stop promptly on dispose",
+                stagingDoneLatch.await(3, TimeUnit.SECONDS),
+            )
+            assertTrue(disconnectCalled.get())
+            assertNull(stagingError.get())
+            assertEquals(0, promptCount.get())
+            assertTrue(outcomes.isEmpty())
+            assertTrue(stageDir.listFiles { file -> file.name.endsWith(".tmp") }.isNullOrEmpty())
+            assertTrue(downloadsDir.listFiles().isNullOrEmpty())
+        } finally {
+            disconnectLatch.countDown()
+            helper.dispose(null)
+            ioScope.cancel()
+            downloadsDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun downloadHttpInProcess_legacyPermissionDispatchExceptionSettlesOnceAndDeletesStage() {
+        val downloadsDir = File(context.cacheDir, "dispatch_fail_dl_${System.nanoTime()}").apply { mkdirs() }
+        val stageDir = File(context.cacheDir, "webview_downloads").apply { mkdirs() }
+        stageDir.listFiles { file -> file.name.endsWith(".tmp") }?.forEach { it.delete() }
+
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/dispatch-fail.bin") { exchange ->
+            val payload = "legacy-dispatch-fail".toByteArray(StandardCharsets.UTF_8)
+            exchange.responseHeaders.add("Content-Type", "application/octet-stream")
+            exchange.responseHeaders.add("Content-Disposition", "attachment; filename=\"dispatch-fail.bin\"")
+            exchange.sendResponseHeaders(200, payload.size.toLong())
+            exchange.responseBody.use { it.write(payload) }
+        }
+        server.start()
+
+        val permissionGranted = AtomicBoolean(false)
+        val capturedGranted = AtomicReference<Runnable?>(null)
+        val outcomes = CopyOnWriteArrayList<WebViewDownloadHelper.DownloadOutcome>()
+        val helper =
+            createDirectHelper(
+                useMediaStore = false,
+                legacyDownloadsDirProvider = { downloadsDir },
+                hasLegacyStoragePermission = { permissionGranted.get() },
+                legacyStoragePermissionRequester =
+                    WebViewDownloadHelper.LegacyStoragePermissionRequester { onGranted, _ ->
+                        capturedGranted.set(onGranted)
+                        throw IllegalStateException("Simulated dispatch exception")
+                    },
+                outcomeListener = { outcomes.add(it) },
+            )
+        try {
+            val url = "http://127.0.0.1:${server.address.port}/dispatch-fail.bin"
+            runBlocking {
+                helper.downloadHttpInProcess(
+                    urlStr = url,
+                    pageUrl = null,
+                    userAgent = null,
+                    contentDisposition = null,
+                    mimeType = "application/octet-stream",
+                    allowCookies = false,
+                    allowHttp = true,
+                    useBuiltinPdfViewer = false,
+                    webAppId = 1,
+                )
+            }
+
+            assertNotNull(capturedGranted.get())
+            assertEquals(listOf(WebViewDownloadHelper.DownloadOutcome.FAILED), outcomes)
+            assertTrue(stageDir.listFiles { file -> file.name.endsWith(".tmp") }.isNullOrEmpty())
+
+            // Even if a previously captured grant callback later runs, it must be ignored.
+            permissionGranted.set(true)
+            capturedGranted.get()!!.run()
+            assertEquals(listOf(WebViewDownloadHelper.DownloadOutcome.FAILED), outcomes)
+            assertTrue(downloadsDir.listFiles().isNullOrEmpty())
+        } finally {
+            helper.dispose(null)
+            server.stop(0)
+            downloadsDir.deleteRecursively()
+        }
+    }
+
     private fun createDirectHelper(
+        ioDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
+        downloadScope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
         useMediaStore: Boolean = true,
         legacyDownloadsDirProvider: () -> File = { context.cacheDir },
         hasLegacyStoragePermission: () -> Boolean = { true },
         legacyStoragePermissionRequester: WebViewDownloadHelper.LegacyStoragePermissionRequester? = null,
         outcomeListener: ((WebViewDownloadHelper.DownloadOutcome) -> Unit)? = null,
+        moveFile: (File, File) -> Boolean = { src, dst -> src.renameTo(dst) },
+        connectionOpener: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
     ): WebViewDownloadHelper =
         WebViewDownloadHelper(
             activity = activity,
-            ioDispatcher = Dispatchers.Unconfined,
+            ioDispatcher = ioDispatcher,
             mainDispatcher = Dispatchers.Unconfined,
             customBlobExecutor = Executor { it.run() },
             cookieProvider = { null },
             cookieSetter = { _, _ -> },
-            downloadScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            downloadScope = downloadScope,
             useMediaStore = useMediaStore,
             legacyDownloadsDirProvider = legacyDownloadsDirProvider,
             hasLegacyStoragePermission = hasLegacyStoragePermission,
             legacyStoragePermissionRequester = legacyStoragePermissionRequester,
             outcomeListener = outcomeListener,
+            moveFile = moveFile,
+            connectionOpener = connectionOpener,
         )
 
     private class FakeMediaDownloadsProvider(
