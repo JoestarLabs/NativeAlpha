@@ -580,7 +580,7 @@ class WebViewDownloadHelper
             val allowHttp: Boolean,
             val tempFile: File,
             val startAccepted: AtomicBoolean = AtomicBoolean(false),
-            val customOutputStream: OutputStream? = null,
+            val customOutputStreamFactory: ((File) -> OutputStream)? = null,
             var started: Boolean = false,
             var blobMimeType: String? = null,
             var suggestedName: String? = null,
@@ -845,12 +845,8 @@ class WebViewDownloadHelper
             allowHttp: Boolean,
             useBuiltinPdfViewer: Boolean,
             webAppId: Int,
-            notifyStart: Boolean = true,
-            allowPermissionPrompt: Boolean = true,
         ) {
-            if (notifyStart) {
-                notifyStarted()
-            }
+            notifyStarted()
             downloadScope.launch(ioDispatcher) {
                 try {
                     downloadHttpInProcess(
@@ -863,7 +859,6 @@ class WebViewDownloadHelper
                         allowHttp = allowHttp,
                         useBuiltinPdfViewer = useBuiltinPdfViewer,
                         webAppId = webAppId,
-                        allowPermissionPrompt = allowPermissionPrompt,
                     )
                 } catch (e: Exception) {
                     Timber.w(e, "In-process HTTP download failed for %s", urlStr)
@@ -883,7 +878,6 @@ class WebViewDownloadHelper
             allowHttp: Boolean,
             useBuiltinPdfViewer: Boolean,
             webAppId: Int,
-            allowPermissionPrompt: Boolean = true,
         ) = withContext(ioDispatcher) {
             if (!allowHttp && urlStr.trim().startsWith("http://", ignoreCase = true)) {
                 throw IOException("Insecure HTTP disallowed by Web App policy")
@@ -978,8 +972,8 @@ class WebViewDownloadHelper
                     }
                     val stageDir = getStageDir()
                     pruneStaleStageFiles(stageDir)
-                    val stagedPdf = File(stageDir, "${System.currentTimeMillis()}_$resolvedFileName")
-                    val tempFile = File(stageDir, "${stagedPdf.name}.tmp")
+                    val stagedPdf = createUniqueStagedPdfFile(stageDir, resolvedFileName)
+                    val tempFile = File(stageDir, "${UUID.randomUUID()}.tmp")
                     try {
                         conn.inputStream.use { input ->
                             FileOutputStream(tempFile).use { output ->
@@ -988,7 +982,7 @@ class WebViewDownloadHelper
                         }
                         if (!tempFile.renameTo(stagedPdf)) {
                             tempFile.copyTo(stagedPdf, overwrite = true)
-                            tempFile.delete()
+                            WebViewFileChooserHelper.deleteQuietly(tempFile)
                         }
                         openInPdfViewer(stagedPdf, resolvedFileName, webAppId, allowHttp)
                     } catch (e: Exception) {
@@ -998,39 +992,34 @@ class WebViewDownloadHelper
                     }
                 } else {
                     if (!useMediaStore && !hasLegacyStoragePermission()) {
-                        conn.disconnect()
-                        connection = null
                         val requester = permissionRequester
-                        if (!allowPermissionPrompt || disposed.get() || requester == null) {
+                        if (disposed.get() || requester == null) {
+                            conn.disconnect()
+                            connection = null
                             throw IOException("Storage permission required to save download to public Downloads")
                         }
-                        downloadScope.launch(mainDispatcher) {
-                            val activeRequester = permissionRequester
-                            if (disposed.get() || activeRequester == null) {
-                                notifyFailure()
-                                return@launch
+                        val stageDir = getStageDir()
+                        pruneStaleStageFiles(stageDir)
+                        val stagedTempFile = File(stageDir, "${UUID.randomUUID()}.tmp")
+                        try {
+                            conn.inputStream.use { input ->
+                                FileOutputStream(stagedTempFile).use { output ->
+                                    copyStream(input, output, Long.MAX_VALUE)
+                                }
                             }
-                            activeRequester.requestPermission(
-                                Runnable {
-                                    startHttpDownload(
-                                        urlStr = urlStr,
-                                        pageUrl = pageUrl,
-                                        userAgent = userAgent,
-                                        contentDisposition = contentDisposition,
-                                        mimeType = mimeType,
-                                        allowCookies = allowCookies,
-                                        allowHttp = allowHttp,
-                                        useBuiltinPdfViewer = useBuiltinPdfViewer,
-                                        webAppId = webAppId,
-                                        notifyStart = false,
-                                        allowPermissionPrompt = false,
-                                    )
-                                },
-                                Runnable {
-                                    notifyFailure()
-                                },
-                            )
+                        } catch (e: Exception) {
+                            WebViewFileChooserHelper.deleteQuietly(stagedTempFile)
+                            throw e
+                        } finally {
+                            conn.disconnect()
+                            connection = null
                         }
+                        requestLegacyStoragePermissionAndPublishStagedFile(
+                            tempFile = stagedTempFile,
+                            fileName = resolvedFileName,
+                            mimeType = finalMime,
+                            maxBytes = Long.MAX_VALUE,
+                        )
                         return@withContext
                     }
 
@@ -1120,6 +1109,57 @@ class WebViewDownloadHelper
             }
         }
 
+        private fun createUniqueStagedPdfFile(
+            stageDir: File,
+            fileName: String,
+        ): File = File(stageDir, "${UUID.randomUUID()}_$fileName")
+
+        private fun requestLegacyStoragePermissionAndPublishStagedFile(
+            tempFile: File,
+            fileName: String,
+            mimeType: String,
+            maxBytes: Long,
+        ) {
+            downloadScope.launch(mainDispatcher) {
+                val activeRequester = permissionRequester
+                if (disposed.get() || activeRequester == null) {
+                    WebViewFileChooserHelper.deleteQuietly(tempFile)
+                    notifyFailure()
+                    return@launch
+                }
+                activeRequester.requestPermission(
+                    Runnable {
+                        downloadScope.launch(ioDispatcher) {
+                            try {
+                                if (!hasLegacyStoragePermission()) {
+                                    throw IOException("Storage permission required to save download to public Downloads")
+                                }
+                                val savedUri =
+                                    FileInputStream(tempFile).use { input ->
+                                        saveInputStreamToPublicDownloads(
+                                            fileName = fileName,
+                                            mimeType = mimeType,
+                                            input = input,
+                                            maxBytes = maxBytes,
+                                        )
+                                    }
+                                notifySuccess(fileName, mimeType, savedUri)
+                            } catch (e: Exception) {
+                                Timber.w(e, "Failed to save download after storage permission grant")
+                                notifyFailure()
+                            } finally {
+                                WebViewFileChooserHelper.deleteQuietly(tempFile)
+                            }
+                        }
+                    },
+                    Runnable {
+                        WebViewFileChooserHelper.deleteQuietly(tempFile)
+                        notifyFailure()
+                    },
+                )
+            }
+        }
+
         private suspend fun finalizeStagedTempFile(
             tempFile: File,
             fileName: String,
@@ -1135,7 +1175,7 @@ class WebViewDownloadHelper
                     return@withContext
                 }
                 val stageDir = getStageDir()
-                val stagedPdf = File(stageDir, "${System.currentTimeMillis()}_$fileName")
+                val stagedPdf = createUniqueStagedPdfFile(stageDir, fileName)
                 if (!tempFile.renameTo(stagedPdf)) {
                     tempFile.copyTo(stagedPdf, overwrite = true)
                     WebViewFileChooserHelper.deleteQuietly(tempFile)
@@ -1143,49 +1183,16 @@ class WebViewDownloadHelper
                 openInPdfViewer(stagedPdf, fileName, webAppId, allowHttp)
             } else {
                 if (!useMediaStore && !hasLegacyStoragePermission()) {
-                    val requester = permissionRequester
-                    if (disposed.get() || requester == null) {
+                    if (disposed.get() || permissionRequester == null) {
                         WebViewFileChooserHelper.deleteQuietly(tempFile)
                         throw IOException("Storage permission required to save download to public Downloads")
                     }
-                    downloadScope.launch(mainDispatcher) {
-                        val activeRequester = permissionRequester
-                        if (disposed.get() || activeRequester == null) {
-                            WebViewFileChooserHelper.deleteQuietly(tempFile)
-                            notifyFailure()
-                            return@launch
-                        }
-                        activeRequester.requestPermission(
-                            Runnable {
-                                downloadScope.launch(ioDispatcher) {
-                                    try {
-                                        if (!hasLegacyStoragePermission()) {
-                                            throw IOException("Storage permission required to save download to public Downloads")
-                                        }
-                                        val savedUri =
-                                            FileInputStream(tempFile).use { input ->
-                                                saveInputStreamToPublicDownloads(
-                                                    fileName = fileName,
-                                                    mimeType = mimeType,
-                                                    input = input,
-                                                    maxBytes = MAX_BLOB_BYTES,
-                                                )
-                                            }
-                                        notifySuccess(fileName, mimeType, savedUri)
-                                    } catch (e: Exception) {
-                                        Timber.w(e, "Failed to save download after storage permission grant")
-                                        notifyFailure()
-                                    } finally {
-                                        WebViewFileChooserHelper.deleteQuietly(tempFile)
-                                    }
-                                }
-                            },
-                            Runnable {
-                                WebViewFileChooserHelper.deleteQuietly(tempFile)
-                                notifyFailure()
-                            },
-                        )
-                    }
+                    requestLegacyStoragePermissionAndPublishStagedFile(
+                        tempFile = tempFile,
+                        fileName = fileName,
+                        mimeType = mimeType,
+                        maxBytes = MAX_BLOB_BYTES,
+                    )
                     return@withContext
                 }
 
@@ -1506,7 +1513,7 @@ class WebViewDownloadHelper
             useBuiltinPdfViewer: Boolean = false,
             webAppId: Int = 0,
             allowHttp: Boolean = false,
-            customOutputStream: OutputStream? = null,
+            customOutputStreamFactory: ((File) -> OutputStream)? = null,
         ): File {
             val stageDir = getStageDir()
             val tempFile = File(stageDir, "$transferId.tmp")
@@ -1520,7 +1527,7 @@ class WebViewDownloadHelper
                     webAppId = webAppId,
                     allowHttp = allowHttp,
                     tempFile = tempFile,
-                    customOutputStream = customOutputStream,
+                    customOutputStreamFactory = customOutputStreamFactory,
                 )
             activeTransfers[transferId] = transfer
             return tempFile
@@ -1607,7 +1614,7 @@ class WebViewDownloadHelper
                                 if (!dir.exists()) dir.mkdirs()
                             }
                             transfer.outputStream =
-                                transfer.customOutputStream
+                                transfer.customOutputStreamFactory?.invoke(transfer.tempFile)
                                     ?: BufferedOutputStream(FileOutputStream(transfer.tempFile))
                         } catch (e: Exception) {
                             abortBlobTransfer(transferId, e.message ?: "Failed to open temp file", notifyUser = true)
