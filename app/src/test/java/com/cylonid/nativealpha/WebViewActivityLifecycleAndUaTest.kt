@@ -39,6 +39,8 @@ class WebViewActivityLifecycleAndUaTest {
 
     @Before
     fun setup() {
+        com.cylonid.nativealpha.util
+            .clearFileProviderCache()
         context = ApplicationProvider.getApplicationContext()
         WebViewLauncher.clearSlotCache()
         SandboxManager.getInstance().unregisterCurrentProcessWebApp()
@@ -58,6 +60,8 @@ class WebViewActivityLifecycleAndUaTest {
     fun tearDown() {
         SandboxManager.getInstance().unregisterCurrentProcessWebApp()
         ShadowWebSettings.reset()
+        com.cylonid.nativealpha.util
+            .clearFileProviderCache()
     }
 
     private fun buildStartedActivity(): org.robolectric.android.controller.ActivityController<WebViewActivity> {
@@ -883,5 +887,274 @@ class WebViewActivityLifecycleAndUaTest {
             selection: String?,
             selectionArgs: Array<out String>?,
         ): Int = 0
+    }
+
+    @Test
+    fun testOnShowFileChooserCancelsPreviousPendingCallback() {
+        val controller = buildStartedActivity()
+        val activity = controller.get()
+        val chromeClass =
+            WebViewActivity::class.java.declaredClasses.first { it.simpleName == "CustomWebChromeClient" }
+        val ctor = chromeClass.getDeclaredConstructor(WebViewActivity::class.java).apply { isAccessible = true }
+        val chromeClient = ctor.newInstance(activity) as android.webkit.WebChromeClient
+
+        var firstCancelled = false
+        val firstCallback =
+            ValueCallback<Array<Uri>> { value ->
+                firstCancelled = (value == null)
+            }
+        var secondCalled = false
+        val secondCallback =
+            ValueCallback<Array<Uri>> {
+                secondCalled = true
+            }
+
+        val params =
+            object : android.webkit.WebChromeClient.FileChooserParams() {
+                override fun getMode(): Int = MODE_OPEN_MULTIPLE
+
+                override fun getAcceptTypes(): Array<String> = arrayOf("image/*")
+
+                override fun isCaptureEnabled(): Boolean = false
+
+                override fun getTitle(): CharSequence? = null
+
+                override fun getFilenameHint(): String? = null
+
+                override fun createIntent(): Intent = Intent(Intent.ACTION_GET_CONTENT)
+            }
+
+        assertTrue(chromeClient.onShowFileChooser(activity.webView, firstCallback, params))
+        assertFalse(firstCancelled)
+
+        assertTrue(chromeClient.onShowFileChooser(activity.webView, secondCallback, params))
+        assertTrue(firstCancelled)
+        assertFalse(secondCalled)
+        assertTrue(activity.filePathCallback === secondCallback)
+
+        controller.pause().stop().destroy()
+        assertTrue(secondCalled)
+    }
+
+    @Test
+    fun testFileChooserLauncherDeliversClipDataSingleAndMultiSelections() {
+        val controller = buildStartedActivity()
+        val activity = controller.get()
+        val chromeClass =
+            WebViewActivity::class.java.declaredClasses.first { it.simpleName == "CustomWebChromeClient" }
+        val ctor = chromeClass.getDeclaredConstructor(WebViewActivity::class.java).apply { isAccessible = true }
+        val chromeClient = ctor.newInstance(activity) as android.webkit.WebChromeClient
+
+        val params =
+            object : android.webkit.WebChromeClient.FileChooserParams() {
+                override fun getMode(): Int = MODE_OPEN_MULTIPLE
+
+                override fun getAcceptTypes(): Array<String> = arrayOf("image/png", "image/jpeg")
+
+                override fun isCaptureEnabled(): Boolean = false
+
+                override fun getTitle(): CharSequence? = null
+
+                override fun getFilenameHint(): String? = null
+
+                override fun createIntent(): Intent = Intent(Intent.ACTION_GET_CONTENT)
+            }
+
+        // Single photo returned via ClipData (Android Photo Picker behavior)
+        var receivedUris: Array<Uri>? = null
+        val singleCb = ValueCallback<Array<Uri>> { uris -> receivedUris = uris }
+        chromeClient.onShowFileChooser(activity.webView, singleCb, params)
+
+        val shadowActivity = Shadows.shadowOf(activity)
+        val startedSingle = shadowActivity.nextStartedActivityForResult
+        assertNotNull(startedSingle)
+        val singleClipUri = Uri.parse("content://media/picker/0/single_photo")
+        val singleResultIntent =
+            Intent().apply {
+                clipData = android.content.ClipData.newRawUri("photo", singleClipUri)
+            }
+        shadowActivity.receiveResult(startedSingle.intent, android.app.Activity.RESULT_OK, singleResultIntent)
+
+        assertNotNull(receivedUris)
+        assertEquals(listOf(singleClipUri), receivedUris!!.toList())
+        assertNull(activity.filePathCallback)
+
+        // Multiple photos returned via ClipData
+        var multiReceivedUris: Array<Uri>? = null
+        val multiCb = ValueCallback<Array<Uri>> { uris -> multiReceivedUris = uris }
+        chromeClient.onShowFileChooser(activity.webView, multiCb, params)
+
+        val startedMulti = shadowActivity.nextStartedActivityForResult
+        assertNotNull(startedMulti)
+        val uriA = Uri.parse("content://media/picker/0/a")
+        val uriB = Uri.parse("content://media/picker/0/b")
+        val multiClip =
+            android.content.ClipData.newRawUri("photos", uriA).apply {
+                addItem(android.content.ClipData.Item(uriB))
+            }
+        shadowActivity.receiveResult(
+            startedMulti.intent,
+            android.app.Activity.RESULT_OK,
+            Intent().apply { clipData = multiClip },
+        )
+
+        assertNotNull(multiReceivedUris)
+        assertEquals(listOf(uriA, uriB), multiReceivedUris!!.toList())
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun testCameraCapturePermissionDenialFallsBackToPickerWithoutReloadingWebView() {
+        val controller = buildStartedActivity()
+        val activity = controller.get()
+        Shadows.shadowOf(activity.application).denyPermissions(android.Manifest.permission.CAMERA)
+
+        val chromeClass =
+            WebViewActivity::class.java.declaredClasses.first { it.simpleName == "CustomWebChromeClient" }
+        val ctor = chromeClass.getDeclaredConstructor(WebViewActivity::class.java).apply { isAccessible = true }
+        val chromeClient = ctor.newInstance(activity) as android.webkit.WebChromeClient
+
+        val captureParams =
+            object : android.webkit.WebChromeClient.FileChooserParams() {
+                override fun getMode(): Int = MODE_OPEN
+
+                override fun getAcceptTypes(): Array<String> = arrayOf("image/*")
+
+                override fun isCaptureEnabled(): Boolean = true
+
+                override fun getTitle(): CharSequence? = null
+
+                override fun getFilenameHint(): String? = null
+
+                override fun createIntent(): Intent = Intent(Intent.ACTION_GET_CONTENT)
+            }
+
+        var cbInvoked = false
+        val cb = ValueCallback<Array<Uri>> { cbInvoked = true }
+        assertTrue(chromeClient.onShowFileChooser(activity.webView, cb, captureParams))
+
+        val shadowActivity = Shadows.shadowOf(activity)
+        val permissionRequest = shadowActivity.lastRequestedPermission
+        assertNotNull(permissionRequest)
+        assertEquals(Const.PERMISSION_CAMERA_FILE_CHOOSER, permissionRequest.requestCode)
+        val permissionIntent = shadowActivity.nextStartedActivityForResult
+        assertNotNull(permissionIntent)
+        assertEquals("android.content.pm.action.REQUEST_PERMISSIONS", permissionIntent.intent.action)
+
+        // Deny CAMERA permission -> must fall back to content picker without modifying webapp.isCameraPermission or reloading
+        activity.onRequestPermissionsResult(
+            Const.PERMISSION_CAMERA_FILE_CHOOSER,
+            arrayOf(android.Manifest.permission.CAMERA),
+            intArrayOf(android.content.pm.PackageManager.PERMISSION_DENIED),
+        )
+
+        assertFalse(DataManager.getInstance().websites[0].isCameraPermission)
+        assertFalse(cbInvoked)
+        val fallbackStarted = shadowActivity.nextStartedActivityForResult
+        assertNotNull(fallbackStarted)
+        assertEquals(Intent.ACTION_GET_CONTENT, fallbackStarted.intent.action)
+
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun testCameraCapturePermissionGrantLaunchesCameraWithoutMutatingWebAppSetting() {
+        val controller = buildStartedActivity()
+        val activity = controller.get()
+        Shadows.shadowOf(activity.application).denyPermissions(android.Manifest.permission.CAMERA)
+
+        val chromeClass =
+            WebViewActivity::class.java.declaredClasses.first { it.simpleName == "CustomWebChromeClient" }
+        val ctor = chromeClass.getDeclaredConstructor(WebViewActivity::class.java).apply { isAccessible = true }
+        val chromeClient = ctor.newInstance(activity) as android.webkit.WebChromeClient
+
+        val captureParams =
+            object : android.webkit.WebChromeClient.FileChooserParams() {
+                override fun getMode(): Int = MODE_OPEN
+
+                override fun getAcceptTypes(): Array<String> = arrayOf("image/*")
+
+                override fun isCaptureEnabled(): Boolean = true
+
+                override fun getTitle(): CharSequence? = null
+
+                override fun getFilenameHint(): String? = null
+
+                override fun createIntent(): Intent = Intent(Intent.ACTION_GET_CONTENT)
+            }
+
+        val cb = ValueCallback<Array<Uri>> { }
+        assertTrue(chromeClient.onShowFileChooser(activity.webView, cb, captureParams))
+
+        val shadowActivity = Shadows.shadowOf(activity)
+        val permissionIntent = shadowActivity.nextStartedActivityForResult
+        assertNotNull(permissionIntent)
+        assertEquals("android.content.pm.action.REQUEST_PERMISSIONS", permissionIntent.intent.action)
+
+        // Grant CAMERA permission -> must launch ACTION_IMAGE_CAPTURE without mutating webapp.isCameraPermission
+        Shadows.shadowOf(activity.application).grantPermissions(android.Manifest.permission.CAMERA)
+        activity.onRequestPermissionsResult(
+            Const.PERMISSION_CAMERA_FILE_CHOOSER,
+            arrayOf(android.Manifest.permission.CAMERA),
+            intArrayOf(android.content.pm.PackageManager.PERMISSION_GRANTED),
+        )
+
+        assertFalse(DataManager.getInstance().websites[0].isCameraPermission)
+        val cameraStarted = shadowActivity.nextStartedActivityForResult
+        assertNotNull(cameraStarted)
+        assertEquals(android.provider.MediaStore.ACTION_IMAGE_CAPTURE, cameraStarted.intent.action)
+
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun testOnDestroyDisposesDownloadHelperAndDeletesPendingCameraTempFile() {
+        val controller = buildStartedActivity()
+        val activity = controller.get()
+        Shadows.shadowOf(activity.application).grantPermissions(android.Manifest.permission.CAMERA)
+
+        val chromeClass =
+            WebViewActivity::class.java.declaredClasses.first { it.simpleName == "CustomWebChromeClient" }
+        val ctor = chromeClass.getDeclaredConstructor(WebViewActivity::class.java).apply { isAccessible = true }
+        val chromeClient = ctor.newInstance(activity) as android.webkit.WebChromeClient
+
+        val captureParams =
+            object : android.webkit.WebChromeClient.FileChooserParams() {
+                override fun getMode(): Int = MODE_OPEN
+
+                override fun getAcceptTypes(): Array<String> = arrayOf("image/*")
+
+                override fun isCaptureEnabled(): Boolean = true
+
+                override fun getTitle(): CharSequence? = null
+
+                override fun getFilenameHint(): String? = null
+
+                override fun createIntent(): Intent = Intent(Intent.ACTION_GET_CONTENT)
+            }
+
+        var cbCancelled = false
+        val cb = ValueCallback<Array<Uri>> { value -> cbCancelled = (value == null) }
+        chromeClient.onShowFileChooser(activity.webView, cb, captureParams)
+
+        val tempFileField =
+            WebViewActivity::class.java.getDeclaredField("pendingCameraCaptureFile").apply {
+                isAccessible = true
+            }
+        val tempFile = tempFileField.get(activity) as java.io.File?
+        assertNotNull(tempFile)
+        assertTrue(tempFile!!.exists())
+
+        val downloadHelperField =
+            WebViewActivity::class.java.getDeclaredField("downloadHelper").apply {
+                isAccessible = true
+            }
+        assertNotNull(downloadHelperField.get(activity))
+
+        controller.pause().stop().destroy()
+
+        assertTrue(cbCancelled)
+        assertFalse(tempFile.exists())
+        assertNull(downloadHelperField.get(activity))
     }
 }
