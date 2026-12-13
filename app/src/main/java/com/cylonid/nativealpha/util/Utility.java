@@ -195,8 +195,13 @@ public final class Utility {
 		}
 
 		name = name.replaceAll("[\\u0000-\\u001F\\u007F/:*?\"<>|]", "_").trim();
-		while (name.startsWith(".")) {
-			name = name.substring(1).trim();
+		int start = 0;
+		int len = name.length();
+		while (start < len && (name.charAt(start) == '.' || name.charAt(start) <= ' ')) {
+			start++;
+		}
+		if (start > 0) {
+			name = name.substring(start);
 		}
 
 		if (name.isEmpty()) {
@@ -274,8 +279,12 @@ public final class Utility {
 			return null;
 		}
 		String clean = extension.trim().toLowerCase(Locale.ROOT);
-		while (clean.startsWith(".")) {
-			clean = clean.substring(1);
+		int dotStart = 0;
+		while (dotStart < clean.length() && clean.charAt(dotStart) == '.') {
+			dotStart++;
+		}
+		if (dotStart > 0) {
+			clean = clean.substring(dotStart);
 		}
 		if (clean.isEmpty()) {
 			return null;
@@ -390,7 +399,7 @@ public final class Utility {
 		try {
 			return decodePercentEncoded(encodedPart, charset);
 		} catch (Exception ignored) {
-			return encodedPart;
+			return null;
 		}
 	}
 
