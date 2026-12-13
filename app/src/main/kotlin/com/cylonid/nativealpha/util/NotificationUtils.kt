@@ -2,6 +2,7 @@ package com.cylonid.nativealpha.util
 
 import android.app.Activity
 import android.view.Gravity
+import android.view.View
 import android.widget.TextView
 import android.widget.Toast
 import com.cylonid.nativealpha.R
@@ -33,9 +34,11 @@ object NotificationUtils {
         msg: String,
         duration: Int,
     ) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        val contentView = activity.findViewById<View>(android.R.id.content) ?: return
         val snackbar =
             Snackbar.make(
-                activity.findViewById(android.R.id.content),
+                contentView,
                 msg,
                 duration,
             )
@@ -43,6 +46,36 @@ object NotificationUtils {
         snackbar.setAction(
             activity.getString(R.string.ok),
         ) { snackbar.dismiss() }
+
+        val tv =
+            snackbar.view.findViewById<TextView>(
+                com.google.android.material.R.id.snackbar_text,
+            )
+        tv?.maxLines = 10
+        snackbar.show()
+    }
+
+    @JvmStatic
+    fun showActionSnackbar(
+        activity: Activity,
+        msg: String,
+        duration: Int,
+        actionLabel: String,
+        onAction: Runnable,
+    ) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        val contentView = activity.findViewById<View>(android.R.id.content) ?: return
+        val snackbar =
+            Snackbar.make(
+                contentView,
+                msg,
+                duration,
+            )
+
+        snackbar.setAction(actionLabel) {
+            snackbar.dismiss()
+            onAction.run()
+        }
 
         val tv =
             snackbar.view.findViewById<TextView>(
