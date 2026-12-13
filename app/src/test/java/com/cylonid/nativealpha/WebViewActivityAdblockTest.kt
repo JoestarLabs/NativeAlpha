@@ -223,4 +223,90 @@ class WebViewActivityAdblockTest {
         org.junit.Assert.assertTrue(activity.isAdFilterInitialized())
         controller.destroy()
     }
+
+    @Test
+    fun testAdblockWebViewInitializesDownloadHelperContentAccessAndFileChooser() {
+        val context =
+            androidx.test.core.app.ApplicationProvider
+                .getApplicationContext<android.content.Context>()
+        val dm =
+            com.cylonid.nativealpha.model.DataManager
+                .getInstance()
+        dm.websites.clear()
+        dm.websites.add(
+            com.cylonid.nativealpha.model.WebApp("https://gemini.google.com/?lfhs=2", 0, 0).apply {
+                title = "Google Gemini web"
+                isOverrideGlobalSettings = true
+                isUseAdblock = true
+                isAllowJs = true
+                isAllowCookies = true
+                isAllowThirdPartyCookies = false
+                isUseBuiltinPdfViewer = true
+                isCameraPermission = false
+            },
+        )
+        dm.saveWebAppData()
+
+        val intent =
+            android.content.Intent(context, WebViewActivity::class.java).apply {
+                putExtra(com.cylonid.nativealpha.util.Const.INTENT_WEBAPPID, 0)
+            }
+        val controller =
+            org.robolectric.Robolectric
+                .buildActivity(WebViewActivity::class.java, intent)
+                .create()
+                .start()
+                .resume()
+        val activity = controller.get()
+
+        val wv = activity.webView
+        org.junit.Assert.assertNotNull(wv)
+        org.junit.Assert.assertEquals(R.id.adblockwebview, wv.id)
+        org.junit.Assert.assertTrue(wv.settings.allowContentAccess)
+
+        val downloadHelperField =
+            WebViewActivity::class.java.getDeclaredField("downloadHelper").apply {
+                isAccessible = true
+            }
+        val downloadHelper = downloadHelperField.get(activity)
+        org.junit.Assert.assertNotNull(downloadHelper)
+
+        val shadowWv = org.robolectric.Shadows.shadowOf(wv)
+        val chromeClient = shadowWv.webChromeClient
+        org.junit.Assert.assertNotNull(chromeClient)
+
+        var uploadedUris: Array<android.net.Uri>? = null
+        val cb = android.webkit.ValueCallback<Array<android.net.Uri>> { uris -> uploadedUris = uris }
+        val params =
+            object : android.webkit.WebChromeClient.FileChooserParams() {
+                override fun getMode(): Int = MODE_OPEN_MULTIPLE
+
+                override fun getAcceptTypes(): Array<String> = arrayOf("image/png", "image/jpeg")
+
+                override fun isCaptureEnabled(): Boolean = false
+
+                override fun getTitle(): CharSequence? = null
+
+                override fun getFilenameHint(): String? = null
+
+                override fun createIntent(): android.content.Intent = android.content.Intent(android.content.Intent.ACTION_GET_CONTENT)
+            }
+
+        org.junit.Assert.assertTrue(chromeClient!!.onShowFileChooser(wv, cb, params))
+
+        val shadowActivity = org.robolectric.Shadows.shadowOf(activity)
+        val started = shadowActivity.nextStartedActivityForResult
+        org.junit.Assert.assertNotNull(started)
+
+        val photoUri = android.net.Uri.parse("content://media/picker/0/gemini_photo")
+        val resultIntent =
+            android.content.Intent().apply {
+                clipData = android.content.ClipData.newRawUri("photo", photoUri)
+            }
+        shadowActivity.receiveResult(started.intent, android.app.Activity.RESULT_OK, resultIntent)
+
+        org.junit.Assert.assertNotNull(uploadedUris)
+        org.junit.Assert.assertEquals(listOf(photoUri), uploadedUris!!.toList())
+        controller.pause().stop().destroy()
+    }
 }
