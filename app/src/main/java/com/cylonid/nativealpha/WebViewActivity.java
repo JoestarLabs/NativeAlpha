@@ -51,12 +51,14 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.VisibleForTesting;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.app.AppCompatDelegate;
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.ShareCompat;
 import androidx.core.content.ContextCompat;
+import androidx.lifecycle.Lifecycle;
 import androidx.webkit.WebSettingsCompat;
 import androidx.webkit.WebViewFeature;
 
@@ -161,6 +163,7 @@ public class WebViewActivity extends AppCompatActivity
 
 	private WebViewDownloadHelper downloadHelper;
 	private final List<PendingStoragePermissionRequest> pendingStoragePermissionRequests = new ArrayList<>();
+	private boolean storagePermissionPromptDispatched = false;
 	private Uri pendingCameraCaptureUri = null;
 	private File pendingCameraCaptureFile = null;
 	private WebChromeClient.FileChooserParams pendingFileChooserParams = null;
@@ -821,6 +824,16 @@ public class WebViewActivity extends AppCompatActivity
 
 	}
 
+	@Override
+	protected void onResumeFragments() {
+		super.onResumeFragments();
+		if (storagePermissionPromptDispatched
+				&& getSupportFragmentManager().findFragmentByTag("RationaleDialogFragmentCompat") == null) {
+			storagePermissionPromptDispatched = false;
+		}
+		dispatchPendingStoragePermissionPromptIfReady();
+	}
+
 	private void startAutoreloadIfEnabled() {
 		if (webapp != null && webapp.isAutoreload() && webapp.getTimeAutoreload() > 0) {
 			if (reload_handler == null) {
@@ -883,6 +896,7 @@ public class WebViewActivity extends AppCompatActivity
 			reload_handler.removeCallbacksAndMessages(null);
 		}
 		cancelPendingFileChooser();
+		storagePermissionPromptDispatched = false;
 		List<PendingStoragePermissionRequest> abandonedStorageRequests = new ArrayList<>(
 				pendingStoragePermissionRequests);
 		pendingStoragePermissionRequests.clear();
@@ -905,11 +919,21 @@ public class WebViewActivity extends AppCompatActivity
 		super.onDestroy();
 	}
 
+	private boolean canDispatchStoragePermissionPrompt() {
+		return !isFinishing() && !isDestroyed() && getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED)
+				&& !getSupportFragmentManager().isStateSaved();
+	}
+
 	private void requestLegacyStoragePermission(@NonNull Runnable onGranted, @NonNull Runnable onDenied) {
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
 			onGranted.run();
 			return;
 		}
+		enqueueLegacyStoragePermissionRequest(onGranted, onDenied);
+	}
+
+	@VisibleForTesting
+	void enqueueLegacyStoragePermissionRequest(@NonNull Runnable onGranted, @NonNull Runnable onDenied) {
 		if (isFinishing() || isDestroyed()) {
 			onDenied.run();
 			return;
@@ -919,11 +943,32 @@ public class WebViewActivity extends AppCompatActivity
 			onGranted.run();
 			return;
 		}
-		boolean shouldRequest = pendingStoragePermissionRequests.isEmpty();
 		pendingStoragePermissionRequests.add(new PendingStoragePermissionRequest(onGranted, onDenied));
-		if (shouldRequest) {
+		dispatchPendingStoragePermissionPromptIfReady();
+	}
+
+	private void dispatchPendingStoragePermissionPromptIfReady() {
+		if (pendingStoragePermissionRequests.isEmpty() || storagePermissionPromptDispatched
+				|| !canDispatchStoragePermissionPrompt()) {
+			return;
+		}
+		String[] perms = {Manifest.permission.WRITE_EXTERNAL_STORAGE, Manifest.permission.READ_EXTERNAL_STORAGE};
+		if (EasyPermissions.hasPermissions(WebViewActivity.this, perms)) {
+			storagePermissionPromptDispatched = false;
+			List<PendingStoragePermissionRequest> grantedRequests = new ArrayList<>(pendingStoragePermissionRequests);
+			pendingStoragePermissionRequests.clear();
+			for (PendingStoragePermissionRequest request : grantedRequests) {
+				request.onGranted.run();
+			}
+			return;
+		}
+		storagePermissionPromptDispatched = true;
+		try {
 			EasyPermissions.requestPermissions(WebViewActivity.this, getString(R.string.permission_storage_rationale),
 					Const.PERMISSION_RC_STORAGE, perms);
+		} catch (RuntimeException e) {
+			storagePermissionPromptDispatched = false;
+			throw e;
 		}
 	}
 
@@ -1181,6 +1226,10 @@ public class WebViewActivity extends AppCompatActivity
 	public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions,
 			@NonNull int[] grantResults) {
 		super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+		if (requestCode == Const.PERMISSION_RC_STORAGE && permissions.length == 0) {
+			onPermissionsDenied(requestCode, Collections.emptyList());
+			return;
+		}
 
 		// Forward results to EasyPermissions
 		EasyPermissions.onRequestPermissionsResult(requestCode, permissions, grantResults, this);
@@ -1222,6 +1271,7 @@ public class WebViewActivity extends AppCompatActivity
 			processNextPendingWebResource(token);
 		}
 		if (requestCode == Const.PERMISSION_RC_STORAGE) {
+			storagePermissionPromptDispatched = false;
 			List<PendingStoragePermissionRequest> requests = new ArrayList<>(pendingStoragePermissionRequests);
 			pendingStoragePermissionRequests.clear();
 			for (PendingStoragePermissionRequest request : requests) {
@@ -1255,6 +1305,7 @@ public class WebViewActivity extends AppCompatActivity
 			processNextPendingWebResource(token);
 		}
 		if (requestCode == Const.PERMISSION_RC_STORAGE) {
+			storagePermissionPromptDispatched = false;
 			List<PendingStoragePermissionRequest> requests = new ArrayList<>(pendingStoragePermissionRequests);
 			pendingStoragePermissionRequests.clear();
 			if (requests.isEmpty()) {

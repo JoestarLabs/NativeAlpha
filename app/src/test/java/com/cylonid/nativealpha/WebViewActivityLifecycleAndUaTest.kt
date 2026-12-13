@@ -1157,4 +1157,105 @@ class WebViewActivityLifecycleAndUaTest {
         assertFalse(tempFile.exists())
         assertNull(downloadHelperField.get(activity))
     }
+
+    @Test
+    fun testLegacyStoragePermissionDefersPromptWhileStateSavedAndDispatchesOnResume() {
+        val controller = buildStartedActivity()
+        val activity = controller.get()
+        val app = Shadows.shadowOf(activity.application)
+        app.denyPermissions(
+            android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
+            android.Manifest.permission.READ_EXTERNAL_STORAGE,
+        )
+        val shadowActivity = Shadows.shadowOf(activity)
+        while (shadowActivity.nextStartedActivityForResult != null) {
+            // Drain any unrelated prior activity results
+        }
+
+        val dispatchedField =
+            WebViewActivity::class.java.getDeclaredField("storagePermissionPromptDispatched").apply {
+                isAccessible = true
+            }
+
+        controller.pause().saveInstanceState(android.os.Bundle()).stop()
+
+        var grantedCount = 0
+        var deniedCount = 0
+        activity.enqueueLegacyStoragePermissionRequest({ grantedCount++ }, { deniedCount++ })
+        activity.enqueueLegacyStoragePermissionRequest({ grantedCount++ }, { deniedCount++ })
+
+        assertNull(shadowActivity.nextStartedActivityForResult)
+        assertFalse(dispatchedField.getBoolean(activity))
+        assertEquals(0, grantedCount)
+        assertEquals(0, deniedCount)
+
+        controller.start().resume().postResume()
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        val firstPrompt = shadowActivity.nextStartedActivityForResult
+        assertNotNull(firstPrompt)
+        assertEquals("android.content.pm.action.REQUEST_PERMISSIONS", firstPrompt.intent.action)
+        assertNull(shadowActivity.nextStartedActivityForResult)
+        assertTrue(dispatchedField.getBoolean(activity))
+
+        app.grantPermissions(
+            android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
+            android.Manifest.permission.READ_EXTERNAL_STORAGE,
+        )
+        val grantResultIntent =
+            Intent().apply {
+                putExtra(
+                    "android.content.pm.extra.REQUEST_PERMISSIONS_NAMES",
+                    arrayOf(
+                        android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                        android.Manifest.permission.READ_EXTERNAL_STORAGE,
+                    ),
+                )
+                putExtra(
+                    "android.content.pm.extra.REQUEST_PERMISSIONS_RESULTS",
+                    intArrayOf(
+                        android.content.pm.PackageManager.PERMISSION_GRANTED,
+                        android.content.pm.PackageManager.PERMISSION_GRANTED,
+                    ),
+                )
+            }
+        shadowActivity.receiveResult(firstPrompt.intent, android.app.Activity.RESULT_OK, grantResultIntent)
+        assertEquals(2, grantedCount)
+        assertEquals(0, deniedCount)
+        assertFalse(dispatchedField.getBoolean(activity))
+
+        app.denyPermissions(
+            android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
+            android.Manifest.permission.READ_EXTERNAL_STORAGE,
+        )
+        activity.enqueueLegacyStoragePermissionRequest({ grantedCount++ }, { deniedCount++ })
+        val secondPrompt = shadowActivity.nextStartedActivityForResult
+        assertNotNull(secondPrompt)
+        assertEquals("android.content.pm.action.REQUEST_PERMISSIONS", secondPrompt.intent.action)
+        assertTrue(dispatchedField.getBoolean(activity))
+
+        val denyResultIntent =
+            Intent().apply {
+                putExtra(
+                    "android.content.pm.extra.REQUEST_PERMISSIONS_NAMES",
+                    arrayOf(
+                        android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                        android.Manifest.permission.READ_EXTERNAL_STORAGE,
+                    ),
+                )
+                putExtra(
+                    "android.content.pm.extra.REQUEST_PERMISSIONS_RESULTS",
+                    intArrayOf(
+                        android.content.pm.PackageManager.PERMISSION_DENIED,
+                        android.content.pm.PackageManager.PERMISSION_DENIED,
+                    ),
+                )
+            }
+        shadowActivity.receiveResult(secondPrompt.intent, android.app.Activity.RESULT_OK, denyResultIntent)
+        assertEquals(2, grantedCount)
+        assertEquals(1, deniedCount)
+        assertFalse(dispatchedField.getBoolean(activity))
+
+        controller.pause().stop().destroy()
+    }
 }

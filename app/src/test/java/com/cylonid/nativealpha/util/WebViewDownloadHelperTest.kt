@@ -34,6 +34,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowContentResolver
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -592,10 +593,29 @@ class WebViewDownloadHelperTest {
     fun downloadHttpInProcess_predictedPdfResolvedToCsvRequestsLegacyPermissionBeforePublicWrite() =
         runBlocking {
             val legacyDir = Files.createTempDirectory("legacy-dl-http").toFile()
+            val stageDir = File(context.cacheDir, "webview_downloads")
             val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
             try {
                 val csvPayload = "col1,col2\n1,2\n".toByteArray(StandardCharsets.UTF_8)
-                server.createContext("/report.pdf") { exchange ->
+                val denyHitCount = AtomicInteger(0)
+                val grantHitCount = AtomicInteger(0)
+                server.createContext("/deny.pdf") { exchange ->
+                    if (denyHitCount.incrementAndGet() > 1) {
+                        exchange.sendResponseHeaders(410, -1)
+                        exchange.close()
+                        return@createContext
+                    }
+                    exchange.responseHeaders.add("Content-Type", "text/csv")
+                    exchange.responseHeaders.add("Content-Disposition", "attachment; filename=\"report.csv\"")
+                    exchange.sendResponseHeaders(200, csvPayload.size.toLong())
+                    exchange.responseBody.use { it.write(csvPayload) }
+                }
+                server.createContext("/grant.pdf") { exchange ->
+                    if (grantHitCount.incrementAndGet() > 1) {
+                        exchange.sendResponseHeaders(410, -1)
+                        exchange.close()
+                        return@createContext
+                    }
                     exchange.responseHeaders.add("Content-Type", "text/csv")
                     exchange.responseHeaders.add("Content-Disposition", "attachment; filename=\"report.csv\"")
                     exchange.sendResponseHeaders(200, csvPayload.size.toLong())
@@ -625,7 +645,7 @@ class WebViewDownloadHelperTest {
                     )
                 try {
                     helper.downloadHttpInProcess(
-                        urlStr = "http://127.0.0.1:$port/report.pdf",
+                        urlStr = "http://127.0.0.1:$port/deny.pdf",
                         pageUrl = "http://127.0.0.1:$port/",
                         userAgent = "TestAgent/1.0",
                         contentDisposition = null,
@@ -636,17 +656,20 @@ class WebViewDownloadHelperTest {
                         webAppId = 1,
                     )
                     assertEquals(1, promptCount.get())
+                    assertEquals(1, denyHitCount.get())
                     assertEquals(0, legacyDir.listFiles()?.size ?: 0)
+                    assertEquals(1, stageDir.listFiles { _, name -> name.endsWith(".tmp") }?.size ?: 0)
                     assertFalse(outcomes.contains(WebViewDownloadHelper.DownloadOutcome.SUCCEEDED))
                     assertFalse(outcomes.contains(WebViewDownloadHelper.DownloadOutcome.FAILED))
 
                     capturedDenied.get()!!.run()
                     assertTrue(outcomes.contains(WebViewDownloadHelper.DownloadOutcome.FAILED))
                     assertEquals(0, legacyDir.listFiles()?.size ?: 0)
+                    assertEquals(0, stageDir.listFiles { _, name -> name.endsWith(".tmp") }?.size ?: 0)
 
                     outcomes.clear()
                     helper.downloadHttpInProcess(
-                        urlStr = "http://127.0.0.1:$port/report.pdf",
+                        urlStr = "http://127.0.0.1:$port/grant.pdf",
                         pageUrl = "http://127.0.0.1:$port/",
                         userAgent = "TestAgent/1.0",
                         contentDisposition = null,
@@ -657,12 +680,16 @@ class WebViewDownloadHelperTest {
                         webAppId = 1,
                     )
                     assertEquals(2, promptCount.get())
+                    assertEquals(1, grantHitCount.get())
                     assertEquals(0, legacyDir.listFiles()?.size ?: 0)
+                    assertEquals(1, stageDir.listFiles { _, name -> name.endsWith(".tmp") }?.size ?: 0)
 
                     hasPermission.set(true)
                     capturedGranted.get()!!.run()
 
+                    assertEquals(1, grantHitCount.get())
                     assertTrue(outcomes.contains(WebViewDownloadHelper.DownloadOutcome.SUCCEEDED))
+                    assertEquals(0, stageDir.listFiles { _, name -> name.endsWith(".tmp") }?.size ?: 0)
                     val written = File(legacyDir, "report.csv")
                     assertTrue(written.exists())
                     assertArrayEquals(csvPayload, written.readBytes())
@@ -674,6 +701,56 @@ class WebViewDownloadHelperTest {
                 legacyDir.deleteRecursively()
             }
         }
+
+    @Test
+    fun stagedPdf_usesUniqueFilePerTransferWhilePreservingDisplayName() {
+        val helper = createDirectHelper()
+        try {
+            val pdf1Bytes = "%PDF-1.4\n%first\n".toByteArray(StandardCharsets.US_ASCII)
+            val pdf2Bytes = "%PDF-1.4\n%second\n".toByteArray(StandardCharsets.US_ASCII)
+
+            helper.registerTestBlobTransfer(
+                transferId = "tx-pdf-unique-1",
+                blobUrl = "blob:https://gemini.google.com/pdf-1",
+                useBuiltinPdfViewer = true,
+            )
+            helper.registerTestBlobTransfer(
+                transferId = "tx-pdf-unique-2",
+                blobUrl = "blob:https://gemini.google.com/pdf-2",
+                useBuiltinPdfViewer = true,
+            )
+
+            assertTrue(helper.jsBridge.onBlobStart("tx-pdf-unique-1", "application/pdf", "report", pdf1Bytes.size.toLong()))
+            assertTrue(helper.jsBridge.onBlobChunk("tx-pdf-unique-1", 0, Base64.encodeToString(pdf1Bytes, Base64.NO_WRAP)))
+            helper.jsBridge.onBlobComplete("tx-pdf-unique-1")
+
+            assertTrue(helper.jsBridge.onBlobStart("tx-pdf-unique-2", "application/pdf", "report", pdf2Bytes.size.toLong()))
+            assertTrue(helper.jsBridge.onBlobChunk("tx-pdf-unique-2", 0, Base64.encodeToString(pdf2Bytes, Base64.NO_WRAP)))
+            helper.jsBridge.onBlobComplete("tx-pdf-unique-2")
+
+            val shadowActivity = Shadows.shadowOf(activity)
+            val firstIntent = shadowActivity.nextStartedActivity
+            val secondIntent = shadowActivity.nextStartedActivity
+            assertNotNull(firstIntent)
+            assertNotNull(secondIntent)
+
+            val firstUriStr = firstIntent!!.getStringExtra(PdfViewerActivity.EXTRA_PDF_URL)
+            val secondUriStr = secondIntent!!.getStringExtra(PdfViewerActivity.EXTRA_PDF_URL)
+            assertNotNull(firstUriStr)
+            assertNotNull(secondUriStr)
+            assertFalse(firstUriStr == secondUriStr)
+            assertEquals("report.pdf", firstIntent.getStringExtra(PdfViewerActivity.EXTRA_FILE_NAME))
+            assertEquals("report.pdf", secondIntent.getStringExtra(PdfViewerActivity.EXTRA_FILE_NAME))
+
+            val firstRead = context.contentResolver.openInputStream(Uri.parse(firstUriStr))!!.use { it.readBytes() }
+            val secondRead = context.contentResolver.openInputStream(Uri.parse(secondUriStr))!!.use { it.readBytes() }
+            val payloads = listOf(firstRead, secondRead)
+            assertTrue(payloads.any { it.contentEquals(pdf1Bytes) })
+            assertTrue(payloads.any { it.contentEquals(pdf2Bytes) })
+        } finally {
+            helper.dispose(null)
+        }
+    }
 
     @Test
     fun downloadHttpInProcess_actualPdfStagesPrivatelyWithoutLegacyPermissionPrompt() =
@@ -948,36 +1025,43 @@ class WebViewDownloadHelperTest {
         val helper = createDirectHelper(outcomeListener = { outcomes.add(it) })
         try {
             val closed = AtomicBoolean(false)
-            val failingOutputStream =
-                object : OutputStream() {
-                    override fun write(b: Int) {
-                        // Accept bytes until flush
-                    }
-
-                    override fun write(
-                        b: ByteArray,
-                        off: Int,
-                        len: Int,
-                    ) {
-                        // Accept bytes until flush
-                    }
-
-                    override fun flush(): Unit = throw IOException("Simulated disk full on flush")
-
-                    override fun close() {
-                        closed.set(true)
-                    }
-                }
-
             val tempFile =
                 helper.registerTestBlobTransfer(
                     transferId = "tx-flush-fail",
                     initialMimeType = "text/plain",
-                    customOutputStream = failingOutputStream,
+                    customOutputStreamFactory = { file ->
+                        val delegate = FileOutputStream(file)
+                        object : OutputStream() {
+                            override fun write(b: Int) {
+                                delegate.write(b)
+                            }
+
+                            override fun write(
+                                b: ByteArray,
+                                off: Int,
+                                len: Int,
+                            ) {
+                                delegate.write(b, off, len)
+                            }
+
+                            override fun flush(): Unit = throw IOException("Simulated disk full on flush")
+
+                            override fun close() {
+                                try {
+                                    delegate.close()
+                                } finally {
+                                    closed.set(true)
+                                }
+                            }
+                        }
+                    },
                 )
             val data = "abc".toByteArray(StandardCharsets.UTF_8)
             assertTrue(helper.jsBridge.onBlobStart("tx-flush-fail", "text/plain", "note", data.size.toLong()))
             assertTrue(helper.jsBridge.onBlobChunk("tx-flush-fail", 0, Base64.encodeToString(data, Base64.NO_WRAP)))
+            assertTrue(tempFile.exists())
+            assertFalse(closed.get())
+
             helper.jsBridge.onBlobComplete("tx-flush-fail")
 
             assertTrue(closed.get())
