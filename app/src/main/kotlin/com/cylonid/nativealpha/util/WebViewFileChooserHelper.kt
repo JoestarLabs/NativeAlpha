@@ -202,6 +202,9 @@ object WebViewFileChooserHelper {
 
             val ext = if (isVideo) "mp4" else "jpg"
             captureFile = File(dir, "capture_${System.currentTimeMillis()}_${UUID.randomUUID()}.$ext")
+            if (!captureFile.exists()) {
+                captureFile.createNewFile()
+            }
             val authority = "${context.applicationContext.packageName}.fileprovider"
             val uri = FileProvider.getUriForFile(context, authority, captureFile)
 

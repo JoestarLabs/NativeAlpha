@@ -17,6 +17,7 @@ import android.webkit.WebView
 import androidx.annotation.Keep
 import androidx.annotation.VisibleForTesting
 import androidx.core.content.FileProvider
+import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.cylonid.nativealpha.R
@@ -166,7 +167,7 @@ class WebViewDownloadHelper
                     try {
                       if (!el || typeof el.getAttribute !== 'function') return;
                       var href = el.href || el.getAttribute('href');
-                      var dl = el.getAttribute('download');
+                      var dl = el.download || el.getAttribute('download');
                       if (href && dl && (href.indexOf('blob:') === 0 || href.indexOf('data:') === 0)) {
                         putBounded(downloadNames, href, dl);
                       }
@@ -418,8 +419,8 @@ class WebViewDownloadHelper
                 }
             }
 
-            @VisibleForTesting
-            internal fun isPdfDownload(
+            @JvmStatic
+            fun isPdfDownload(
                 url: String?,
                 fileName: String?,
                 mimeType: String?,
@@ -481,7 +482,13 @@ class WebViewDownloadHelper
         internal val jsBridge = NativeAlphaDownloadBridge()
 
         @Volatile
+        private var jsBridgeAttached = false
+
+        @Volatile
         private var documentStartHookInstalled = false
+
+        @Volatile
+        private var documentStartScriptHandler: ScriptHandler? = null
 
         fun attachToWebView(
             webView: WebView,
@@ -490,13 +497,16 @@ class WebViewDownloadHelper
             if (disposed.get() || !jsEnabled) return
             try {
                 webView.addJavascriptInterface(jsBridge, BRIDGE_NAME)
+                jsBridgeAttached = true
             } catch (e: Throwable) {
+                jsBridgeAttached = false
                 Timber.w(e, "Failed to attach download JavaScript interface")
             }
 
             try {
                 if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                    WebViewCompat.addDocumentStartJavaScript(webView, BLOB_HOOK_SCRIPT, setOf("*"))
+                    documentStartScriptHandler =
+                        WebViewCompat.addDocumentStartJavaScript(webView, BLOB_HOOK_SCRIPT, setOf("*"))
                     documentStartHookInstalled = true
                 }
             } catch (e: Throwable) {
@@ -531,6 +541,14 @@ class WebViewDownloadHelper
                 return
             }
 
+            val effectiveUserAgent =
+                userAgent?.takeIf { it.isNotBlank() }
+                    ?: try {
+                        webView?.settings?.userAgentString
+                    } catch (_: Throwable) {
+                        null
+                    }
+
             val lowerUrl = url.trim().lowercase(Locale.ROOT)
             when {
                 lowerUrl.startsWith("blob:") -> {
@@ -560,7 +578,7 @@ class WebViewDownloadHelper
                     startHttpDownload(
                         urlStr = url,
                         pageUrl = pageUrl,
-                        userAgent = userAgent,
+                        userAgent = effectiveUserAgent,
                         contentDisposition = contentDisposition,
                         mimeType = mimeType,
                         allowCookies = allowCookies,
@@ -586,7 +604,7 @@ class WebViewDownloadHelper
             webAppId: Int,
             allowHttp: Boolean,
         ) {
-            if (webView == null) {
+            if (webView == null || !jsBridgeAttached) {
                 notifyFailure()
                 return
             }
@@ -839,7 +857,12 @@ class WebViewDownloadHelper
                 } else {
                     val savedUri =
                         conn.inputStream.use { input ->
-                            saveInputStreamToPublicDownloads(resolvedFileName, finalMime, input)
+                            saveInputStreamToPublicDownloads(
+                                fileName = resolvedFileName,
+                                mimeType = finalMime,
+                                input = input,
+                                maxBytes = Long.MAX_VALUE,
+                            )
                         }
                     notifySuccess(resolvedFileName, finalMime, savedUri)
                 }
@@ -877,11 +900,21 @@ class WebViewDownloadHelper
                 scope.launch {
                     delay(timeoutMs)
                     if (activeTransfers.containsKey(transfer.transferId)) {
-                        abortBlobTransfer(
-                            transfer.transferId,
-                            "Blob transfer timed out after ${timeoutMs}ms",
-                            notifyUser = true,
-                        )
+                        try {
+                            blobExecutor.execute {
+                                abortBlobTransfer(
+                                    transfer.transferId,
+                                    "Blob transfer timed out after ${timeoutMs}ms",
+                                    notifyUser = true,
+                                )
+                            }
+                        } catch (_: Exception) {
+                            abortBlobTransfer(
+                                transfer.transferId,
+                                "Blob transfer timed out after ${timeoutMs}ms",
+                                notifyUser = true,
+                            )
+                        }
                     }
                 }
         }
@@ -892,14 +925,16 @@ class WebViewDownloadHelper
             notifyUser: Boolean,
         ) {
             val transfer = activeTransfers.remove(transferId) ?: return
-            transfer.watchdogJob?.cancel()
-            try {
-                transfer.outputStream?.close()
-            } catch (_: Exception) {
-                // Best effort close
+            synchronized(transfer) {
+                transfer.watchdogJob?.cancel()
+                try {
+                    transfer.outputStream?.close()
+                } catch (_: Exception) {
+                    // Best effort close
+                }
+                transfer.outputStream = null
+                WebViewFileChooserHelper.deleteQuietly(transfer.tempFile)
             }
-            transfer.outputStream = null
-            WebViewFileChooserHelper.deleteQuietly(transfer.tempFile)
             Timber.w("Aborted blob download (%s): %s", transferId, reason)
             if (notifyUser) {
                 notifyFailure()
@@ -927,7 +962,12 @@ class WebViewDownloadHelper
                 val savedUri =
                     try {
                         FileInputStream(tempFile).use { input ->
-                            saveInputStreamToPublicDownloads(fileName, mimeType, input)
+                            saveInputStreamToPublicDownloads(
+                                fileName = fileName,
+                                mimeType = mimeType,
+                                input = input,
+                                maxBytes = MAX_BLOB_BYTES,
+                            )
                         }
                     } finally {
                         WebViewFileChooserHelper.deleteQuietly(tempFile)
@@ -940,6 +980,7 @@ class WebViewDownloadHelper
             fileName: String,
             mimeType: String,
             input: InputStream,
+            maxBytes: Long = Long.MAX_VALUE,
         ): Uri? {
             val normalizedMime =
                 Utility.normalizeMimeType(mimeType).ifEmpty { "application/octet-stream" }
@@ -962,7 +1003,7 @@ class WebViewDownloadHelper
                         resolver.openOutputStream(uri)
                             ?: throw IOException("Could not open MediaStore output stream")
                     out.use { stream ->
-                        copyStream(input, stream, MAX_BLOB_BYTES)
+                        copyStream(input, stream, maxBytes)
                     }
                     copySucceeded = true
                 } finally {
@@ -992,7 +1033,7 @@ class WebViewDownloadHelper
                 val tempFile = File(downloadsDir, "${destFile.name}.${System.currentTimeMillis()}.tmp")
                 try {
                     FileOutputStream(tempFile).use { output ->
-                        copyStream(input, output, MAX_BLOB_BYTES)
+                        copyStream(input, output, maxBytes)
                     }
                     if (!tempFile.renameTo(destFile)) {
                         tempFile.copyTo(destFile, overwrite = true)
@@ -1235,14 +1276,34 @@ class WebViewDownloadHelper
         @VisibleForTesting
         internal fun hasActiveTransfer(transferId: String): Boolean = activeTransfers.containsKey(transferId)
 
+        private fun executeOnBlobExecutor(task: () -> Unit) {
+            if (disposed.get()) return
+            try {
+                blobExecutor.execute {
+                    if (!disposed.get()) {
+                        task()
+                    }
+                }
+            } catch (_: Exception) {
+                // Executor shut down during disposal
+            }
+        }
+
         fun dispose(webView: WebView?) {
             if (!disposed.compareAndSet(false, true)) return
+            jsBridgeAttached = false
             scope.cancel()
             activeTransfers.keys.toList().forEach { id ->
                 abortBlobTransfer(id, "Disposed", notifyUser = false)
             }
             activeTransfers.clear()
             ownedBlobExecutor?.shutdownNow()
+            try {
+                documentStartScriptHandler?.remove()
+            } catch (_: Exception) {
+                // Ignore during teardown
+            }
+            documentStartScriptHandler = null
             try {
                 webView?.removeJavascriptInterface(BRIDGE_NAME)
             } catch (_: Exception) {
@@ -1260,30 +1321,31 @@ class WebViewDownloadHelper
                 totalSize: Long,
             ) {
                 if (disposed.get() || transferId.isNullOrBlank()) return
-                blobExecutor.execute {
-                    if (disposed.get()) return@execute
-                    val transfer = activeTransfers[transferId] ?: return@execute
-                    if (transfer.started) {
-                        abortBlobTransfer(transferId, "Duplicate onBlobStart", notifyUser = true)
-                        return@execute
-                    }
-                    if (totalSize > MAX_BLOB_BYTES) {
-                        abortBlobTransfer(transferId, "Blob size $totalSize exceeds limit", notifyUser = true)
-                        return@execute
-                    }
-
-                    transfer.started = true
-                    transfer.blobMimeType = mimeType
-                    transfer.suggestedName = suggestedName?.takeIf { it.isNotBlank() }
-                    resetWatchdog(transfer, CHUNK_WATCHDOG_TIMEOUT_MS)
-
-                    try {
-                        transfer.tempFile.parentFile?.let { dir ->
-                            if (!dir.exists()) dir.mkdirs()
+                executeOnBlobExecutor {
+                    val transfer = activeTransfers[transferId] ?: return@executeOnBlobExecutor
+                    synchronized(transfer) {
+                        if (transfer.started) {
+                            abortBlobTransfer(transferId, "Duplicate onBlobStart", notifyUser = true)
+                            return@executeOnBlobExecutor
                         }
-                        transfer.outputStream = BufferedOutputStream(FileOutputStream(transfer.tempFile))
-                    } catch (e: Exception) {
-                        abortBlobTransfer(transferId, e.message ?: "Failed to open temp file", notifyUser = true)
+                        if (totalSize > MAX_BLOB_BYTES) {
+                            abortBlobTransfer(transferId, "Blob size $totalSize exceeds limit", notifyUser = true)
+                            return@executeOnBlobExecutor
+                        }
+
+                        transfer.started = true
+                        transfer.blobMimeType = mimeType
+                        transfer.suggestedName = suggestedName?.takeIf { it.isNotBlank() }
+                        resetWatchdog(transfer, CHUNK_WATCHDOG_TIMEOUT_MS)
+
+                        try {
+                            transfer.tempFile.parentFile?.let { dir ->
+                                if (!dir.exists()) dir.mkdirs()
+                            }
+                            transfer.outputStream = BufferedOutputStream(FileOutputStream(transfer.tempFile))
+                        } catch (e: Exception) {
+                            abortBlobTransfer(transferId, e.message ?: "Failed to open temp file", notifyUser = true)
+                        }
                     }
                 }
             }
@@ -1295,40 +1357,41 @@ class WebViewDownloadHelper
                 base64Data: String?,
             ) {
                 if (disposed.get() || transferId.isNullOrBlank()) return
-                blobExecutor.execute {
-                    if (disposed.get()) return@execute
-                    val transfer = activeTransfers[transferId] ?: return@execute
-                    if (!transfer.started) {
-                        abortBlobTransfer(transferId, "Chunk received before onBlobStart", notifyUser = true)
-                        return@execute
-                    }
-                    if (chunkIndex != transfer.expectedChunkIndex) {
-                        abortBlobTransfer(
-                            transferId,
-                            "Unexpected chunk index $chunkIndex (expected ${transfer.expectedChunkIndex})",
-                            notifyUser = true,
-                        )
-                        return@execute
-                    }
-
-                    transfer.expectedChunkIndex++
-                    resetWatchdog(transfer, CHUNK_WATCHDOG_TIMEOUT_MS)
-
-                    if (base64Data.isNullOrEmpty()) return@execute
-
-                    try {
-                        val decoded = Base64.decode(base64Data, Base64.DEFAULT)
-                        if (transfer.bytesWritten + decoded.size.toLong() > MAX_BLOB_BYTES) {
-                            abortBlobTransfer(transferId, "Blob transfer exceeded byte cap", notifyUser = true)
-                            return@execute
+                executeOnBlobExecutor {
+                    val transfer = activeTransfers[transferId] ?: return@executeOnBlobExecutor
+                    synchronized(transfer) {
+                        if (!transfer.started) {
+                            abortBlobTransfer(transferId, "Chunk received before onBlobStart", notifyUser = true)
+                            return@executeOnBlobExecutor
                         }
-                        val out =
-                            transfer.outputStream
-                                ?: throw IOException("Output stream not open")
-                        out.write(decoded)
-                        transfer.bytesWritten += decoded.size.toLong()
-                    } catch (e: Exception) {
-                        abortBlobTransfer(transferId, e.message ?: "Chunk decode/write failed", notifyUser = true)
+                        if (chunkIndex != transfer.expectedChunkIndex) {
+                            abortBlobTransfer(
+                                transferId,
+                                "Unexpected chunk index $chunkIndex (expected ${transfer.expectedChunkIndex})",
+                                notifyUser = true,
+                            )
+                            return@executeOnBlobExecutor
+                        }
+
+                        transfer.expectedChunkIndex++
+                        resetWatchdog(transfer, CHUNK_WATCHDOG_TIMEOUT_MS)
+
+                        if (base64Data.isNullOrEmpty()) return@executeOnBlobExecutor
+
+                        try {
+                            val decoded = Base64.decode(base64Data, Base64.DEFAULT)
+                            if (transfer.bytesWritten + decoded.size.toLong() > MAX_BLOB_BYTES) {
+                                abortBlobTransfer(transferId, "Blob transfer exceeded byte cap", notifyUser = true)
+                                return@executeOnBlobExecutor
+                            }
+                            val out =
+                                transfer.outputStream
+                                    ?: throw IOException("Output stream not open")
+                            out.write(decoded)
+                            transfer.bytesWritten += decoded.size.toLong()
+                        } catch (e: Exception) {
+                            abortBlobTransfer(transferId, e.message ?: "Chunk decode/write failed", notifyUser = true)
+                        }
                     }
                 }
             }
@@ -1336,26 +1399,27 @@ class WebViewDownloadHelper
             @JavascriptInterface
             fun onBlobComplete(transferId: String?) {
                 if (disposed.get() || transferId.isNullOrBlank()) return
-                blobExecutor.execute {
-                    if (disposed.get()) return@execute
-                    val transfer = activeTransfers.remove(transferId) ?: return@execute
-                    transfer.watchdogJob?.cancel()
+                executeOnBlobExecutor {
+                    val transfer = activeTransfers.remove(transferId) ?: return@executeOnBlobExecutor
+                    synchronized(transfer) {
+                        transfer.watchdogJob?.cancel()
 
-                    if (!transfer.started) {
-                        WebViewFileChooserHelper.deleteQuietly(transfer.tempFile)
-                        notifyFailure()
-                        return@execute
-                    }
+                        if (!transfer.started) {
+                            WebViewFileChooserHelper.deleteQuietly(transfer.tempFile)
+                            notifyFailure()
+                            return@executeOnBlobExecutor
+                        }
 
-                    try {
-                        transfer.outputStream?.flush()
-                        transfer.outputStream?.close()
-                        transfer.outputStream = null
-                    } catch (e: Exception) {
-                        WebViewFileChooserHelper.deleteQuietly(transfer.tempFile)
-                        Timber.w(e, "Failed to close blob temp stream")
-                        notifyFailure()
-                        return@execute
+                        try {
+                            transfer.outputStream?.flush()
+                            transfer.outputStream?.close()
+                            transfer.outputStream = null
+                        } catch (e: Exception) {
+                            WebViewFileChooserHelper.deleteQuietly(transfer.tempFile)
+                            Timber.w(e, "Failed to close blob temp stream")
+                            notifyFailure()
+                            return@executeOnBlobExecutor
+                        }
                     }
 
                     val effectiveMime =
@@ -1373,7 +1437,7 @@ class WebViewDownloadHelper
                     if (isPdf && transfer.useBuiltinPdfViewer && transfer.bytesWritten > MAX_PDF_VIEWER_BYTES) {
                         WebViewFileChooserHelper.deleteQuietly(transfer.tempFile)
                         notifyFailure()
-                        return@execute
+                        return@executeOnBlobExecutor
                     }
 
                     scope.launch {
@@ -1402,8 +1466,7 @@ class WebViewDownloadHelper
                 reason: String?,
             ) {
                 if (disposed.get() || transferId.isNullOrBlank()) return
-                blobExecutor.execute {
-                    if (disposed.get()) return@execute
+                executeOnBlobExecutor {
                     abortBlobTransfer(transferId, reason ?: "JavaScript blob error", notifyUser = true)
                 }
             }
