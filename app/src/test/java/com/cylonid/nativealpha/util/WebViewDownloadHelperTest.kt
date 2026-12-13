@@ -45,7 +45,9 @@ import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.URL
 import java.nio.charset.StandardCharsets
+import java.nio.file.FileSystems
 import java.nio.file.Files
+import java.nio.file.StandardWatchEventKinds
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -1159,6 +1161,16 @@ class WebViewDownloadHelperTest {
                     false
                 },
             )
+        val helperWithFailingFallback =
+            createDirectHelper(
+                useMediaStore = false,
+                legacyDownloadsDirProvider = { downloadsDir },
+                hasLegacyStoragePermission = { true },
+                moveFile = { src, _ ->
+                    src.writeBytes(ByteArray(32) { 0x55 })
+                    false
+                },
+            )
         try {
             val payload1 = "zero-copy-move-payload".toByteArray(StandardCharsets.UTF_8)
             val staged1 = File(stageDir, "stage1.tmp").apply { writeBytes(payload1) }
@@ -1172,8 +1184,32 @@ class WebViewDownloadHelperTest {
 
             val payload2 = "cross-fs-fallback-payload".toByteArray(StandardCharsets.UTF_8)
             val staged2 = File(stageDir, "stage2.tmp").apply { writeBytes(payload2) }
-            val uri2 = helperWithFallback.publishStagedFileToPublicDownloads(staged2, "cross-fs.txt", "text/plain")
-            assertNull(uri2)
+            val createdNames = mutableSetOf<String>()
+            FileSystems.getDefault().newWatchService().use { watchService ->
+                downloadsDir.toPath().register(watchService, StandardWatchEventKinds.ENTRY_CREATE)
+                val uri2 = helperWithFallback.publishStagedFileToPublicDownloads(staged2, "cross-fs.txt", "text/plain")
+                assertNull(uri2)
+                val watchDeadline = System.currentTimeMillis() + 2_000L
+                while (System.currentTimeMillis() < watchDeadline) {
+                    val hasTempSibling = createdNames.any { it.startsWith(".download_") && it.endsWith(".tmp") }
+                    if (hasTempSibling && createdNames.contains("cross-fs.txt")) {
+                        break
+                    }
+                    val key = watchService.poll(200, TimeUnit.MILLISECONDS) ?: continue
+                    for (event in key.pollEvents()) {
+                        if (event.kind() == StandardWatchEventKinds.ENTRY_CREATE) {
+                            createdNames.add(event.context().toString())
+                        }
+                    }
+                    if (!key.reset()) {
+                        break
+                    }
+                }
+            }
+            assertTrue(
+                "Expected fallback copy to write to a .download_*.tmp sibling first, saw $createdNames",
+                createdNames.any { it.startsWith(".download_") && it.endsWith(".tmp") },
+            )
             assertEquals(1, fallbackMoveCalls.get())
             assertFalse(staged2.exists())
             val dest2 = File(downloadsDir, "cross-fs.txt")
@@ -1194,10 +1230,25 @@ class WebViewDownloadHelperTest {
                 assertTrue(e.message!!.contains("maximum allowed size"))
             }
             assertFalse(File(downloadsDir, "too-big.bin").exists())
+
+            val grownDuringMove = File(stageDir, "grown.tmp").apply { writeBytes(ByteArray(8) { 0x11 }) }
+            try {
+                helperWithFailingFallback.publishStagedFileToPublicDownloads(
+                    stagedFile = grownDuringMove,
+                    fileName = "grown.bin",
+                    mimeType = "application/octet-stream",
+                    maxBytes = 16L,
+                )
+                fail("Expected fallback copy exceeding maxBytes to throw IOException")
+            } catch (e: IOException) {
+                assertTrue(e.message!!.contains("maximum allowed size"))
+            }
+            assertFalse(File(downloadsDir, "grown.bin").exists())
             assertEquals(setOf("zero-copy.bin", "cross-fs.txt"), downloadsDir.listFiles()?.map { it.name }?.toSet())
         } finally {
             helperWithMove.dispose(null)
             helperWithFallback.dispose(null)
+            helperWithFailingFallback.dispose(null)
             downloadsDir.deleteRecursively()
             stageDir.deleteRecursively()
         }
@@ -1397,6 +1448,255 @@ class WebViewDownloadHelperTest {
         } finally {
             helper.dispose(null)
             server.stop(0)
+            downloadsDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun downloadHttpInProcess_releasesActivityOwnershipWhenPermissionGrantedBeforeBody() {
+        val downloadsDir = File(context.cacheDir, "release_ownership_dl_${System.nanoTime()}").apply { mkdirs() }
+        val permissionGranted = AtomicBoolean(false)
+        val headersRequestedLatch = CountDownLatch(1)
+        val allowHeadersLatch = CountDownLatch(1)
+        val bodyReadStartedLatch = CountDownLatch(1)
+        val allowBodyFinishLatch = CountDownLatch(1)
+        val bodyCompleted = AtomicBoolean(false)
+        val disconnectedBeforeBodyDone = AtomicBoolean(false)
+        val headersMap =
+            mutableMapOf(
+                "Content-Type" to mutableListOf("text/csv"),
+                "Content-Disposition" to mutableListOf("attachment; filename=\"report.csv\""),
+            )
+        val connectionOpener: (URL) -> HttpURLConnection = { url ->
+            object : HttpURLConnection(url) {
+                private val part1 = "col1,col2\n".toByteArray(StandardCharsets.UTF_8)
+                private val part2 = "1,2\n".toByteArray(StandardCharsets.UTF_8)
+                private var stage = 0
+                private var offset = 0
+
+                override fun connect() = Unit
+
+                override fun usingProxy(): Boolean = false
+
+                override fun disconnect() {
+                    if (!bodyCompleted.get()) {
+                        disconnectedBeforeBodyDone.set(true)
+                        allowBodyFinishLatch.countDown()
+                    }
+                }
+
+                override fun getResponseCode(): Int {
+                    headersRequestedLatch.countDown()
+                    allowHeadersLatch.await(5, TimeUnit.SECONDS)
+                    return HTTP_OK
+                }
+
+                override fun getHeaderField(name: String?): String? =
+                    headersMap.entries
+                        .firstOrNull { it.key.equals(name, ignoreCase = true) }
+                        ?.value
+                        ?.firstOrNull()
+
+                override fun getHeaderFields(): MutableMap<String, MutableList<String>> = headersMap
+
+                override fun getInputStream(): InputStream =
+                    object : InputStream() {
+                        override fun read(): Int {
+                            val single = ByteArray(1)
+                            return if (read(single, 0, 1) == -1) -1 else single[0].toInt() and 0xFF
+                        }
+
+                        override fun read(
+                            b: ByteArray,
+                            off: Int,
+                            len: Int,
+                        ): Int {
+                            if (stage == 0) {
+                                val count = minOf(len, part1.size - offset)
+                                System.arraycopy(part1, offset, b, off, count)
+                                offset += count
+                                if (offset >= part1.size) {
+                                    stage = 1
+                                    offset = 0
+                                }
+                                return count
+                            }
+                            if (stage == 1) {
+                                bodyReadStartedLatch.countDown()
+                                allowBodyFinishLatch.await(5, TimeUnit.SECONDS)
+                                if (disconnectedBeforeBodyDone.get()) {
+                                    throw IOException("Socket closed")
+                                }
+                                val count = minOf(len, part2.size - offset)
+                                System.arraycopy(part2, offset, b, off, count)
+                                offset += count
+                                if (offset >= part2.size) {
+                                    stage = 2
+                                }
+                                return count
+                            }
+                            bodyCompleted.set(true)
+                            return -1
+                        }
+                    }
+            }
+        }
+
+        val outcomes = CopyOnWriteArrayList<WebViewDownloadHelper.DownloadOutcome>()
+        val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val helper =
+            createDirectHelper(
+                ioDispatcher = Dispatchers.IO,
+                downloadScope = ioScope,
+                useMediaStore = false,
+                legacyDownloadsDirProvider = { downloadsDir },
+                hasLegacyStoragePermission = { permissionGranted.get() },
+                legacyStoragePermissionRequester =
+                    WebViewDownloadHelper.LegacyStoragePermissionRequester { _, _ ->
+                        fail("Should not prompt once storage permission was granted")
+                    },
+                outcomeListener = { outcomes.add(it) },
+                connectionOpener = connectionOpener,
+            )
+        val downloadDoneLatch = CountDownLatch(1)
+        val downloadError = AtomicReference<Throwable?>(null)
+        try {
+            ioScope.launch {
+                try {
+                    helper.downloadHttpInProcess(
+                        urlStr = "https://example.com/report.pdf",
+                        pageUrl = null,
+                        userAgent = null,
+                        contentDisposition = null,
+                        mimeType = "application/pdf",
+                        allowCookies = false,
+                        allowHttp = true,
+                        useBuiltinPdfViewer = true,
+                        webAppId = 1,
+                    )
+                } catch (t: Throwable) {
+                    downloadError.set(t)
+                } finally {
+                    downloadDoneLatch.countDown()
+                }
+            }
+
+            assertTrue(headersRequestedLatch.await(5, TimeUnit.SECONDS))
+            permissionGranted.set(true)
+            allowHeadersLatch.countDown()
+
+            assertTrue(bodyReadStartedLatch.await(5, TimeUnit.SECONDS))
+            helper.dispose(null)
+            Thread.sleep(50L)
+            assertFalse(disconnectedBeforeBodyDone.get())
+
+            allowBodyFinishLatch.countDown()
+            assertTrue(downloadDoneLatch.await(5, TimeUnit.SECONDS))
+            assertNull(downloadError.get())
+            assertFalse(disconnectedBeforeBodyDone.get())
+            assertEquals("col1,col2\n1,2\n", File(downloadsDir, "report.csv").readText())
+            assertEquals(listOf(WebViewDownloadHelper.DownloadOutcome.SUCCEEDED), outcomes)
+        } finally {
+            allowHeadersLatch.countDown()
+            allowBodyFinishLatch.countDown()
+            helper.dispose(null)
+            ioScope.cancel()
+            downloadsDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun downloadHttpInProcess_disposedBeforeHeadersBecomePublicSaveDoesNotPublish() {
+        val downloadsDir = File(context.cacheDir, "preheader_dispose_dl_${System.nanoTime()}").apply { mkdirs() }
+        val permissionGranted = AtomicBoolean(false)
+        val headersRequestedLatch = CountDownLatch(1)
+        val allowHeadersLatch = CountDownLatch(1)
+        val disconnectCalled = AtomicBoolean(false)
+        val headersMap =
+            mutableMapOf(
+                "Content-Type" to mutableListOf("text/csv"),
+                "Content-Disposition" to mutableListOf("attachment; filename=\"report.csv\""),
+            )
+        val connectionOpener: (URL) -> HttpURLConnection = { url ->
+            object : HttpURLConnection(url) {
+                override fun connect() = Unit
+
+                override fun usingProxy(): Boolean = false
+
+                override fun disconnect() {
+                    disconnectCalled.set(true)
+                    allowHeadersLatch.countDown()
+                }
+
+                override fun getResponseCode(): Int {
+                    headersRequestedLatch.countDown()
+                    allowHeadersLatch.await(5, TimeUnit.SECONDS)
+                    if (disconnectCalled.get()) {
+                        throw IOException("Socket closed")
+                    }
+                    return HTTP_OK
+                }
+
+                override fun getHeaderField(name: String?): String? =
+                    headersMap.entries
+                        .firstOrNull { it.key.equals(name, ignoreCase = true) }
+                        ?.value
+                        ?.firstOrNull()
+
+                override fun getHeaderFields(): MutableMap<String, MutableList<String>> = headersMap
+
+                override fun getInputStream(): InputStream = ByteArrayInputStream("col1,col2\n".toByteArray(StandardCharsets.UTF_8))
+            }
+        }
+
+        val outcomes = CopyOnWriteArrayList<WebViewDownloadHelper.DownloadOutcome>()
+        val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val helper =
+            createDirectHelper(
+                ioDispatcher = Dispatchers.IO,
+                downloadScope = ioScope,
+                useMediaStore = false,
+                legacyDownloadsDirProvider = { downloadsDir },
+                hasLegacyStoragePermission = { permissionGranted.get() },
+                outcomeListener = { outcomes.add(it) },
+                connectionOpener = connectionOpener,
+            )
+        val downloadDoneLatch = CountDownLatch(1)
+        val downloadError = AtomicReference<Throwable?>(null)
+        try {
+            ioScope.launch {
+                try {
+                    helper.downloadHttpInProcess(
+                        urlStr = "https://example.com/report.pdf",
+                        pageUrl = null,
+                        userAgent = null,
+                        contentDisposition = null,
+                        mimeType = "application/pdf",
+                        allowCookies = false,
+                        allowHttp = true,
+                        useBuiltinPdfViewer = true,
+                        webAppId = 1,
+                    )
+                } catch (t: Throwable) {
+                    downloadError.set(t)
+                } finally {
+                    downloadDoneLatch.countDown()
+                }
+            }
+
+            assertTrue(headersRequestedLatch.await(5, TimeUnit.SECONDS))
+            helper.dispose(null)
+            permissionGranted.set(true)
+
+            assertTrue(downloadDoneLatch.await(3, TimeUnit.SECONDS))
+            assertTrue(disconnectCalled.get())
+            assertNull(downloadError.get())
+            assertTrue(outcomes.isEmpty())
+            assertTrue(downloadsDir.listFiles().isNullOrEmpty())
+        } finally {
+            allowHeadersLatch.countDown()
+            helper.dispose(null)
+            ioScope.cancel()
             downloadsDir.deleteRecursively()
         }
     }

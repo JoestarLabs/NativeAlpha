@@ -50,7 +50,6 @@ import java.lang.ref.WeakReference
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
-import java.util.Collections
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -599,8 +598,23 @@ class WebViewDownloadHelper
         private val appContext: Context = activity.applicationContext ?: activity
         private val disposed = AtomicBoolean(false)
         private val activityScope = CoroutineScope(SupervisorJob() + ioDispatcher)
-        private val activityBoundConnections =
-            Collections.newSetFromMap(ConcurrentHashMap<HttpURLConnection, Boolean>())
+        private val activityBoundConnectionsLock = Any()
+        private val activityBoundConnections = mutableSetOf<HttpURLConnection>()
+
+        private fun trackActivityBoundConnection(conn: HttpURLConnection): Boolean =
+            synchronized(activityBoundConnectionsLock) {
+                if (disposed.get()) {
+                    false
+                } else {
+                    activityBoundConnections.add(conn)
+                    true
+                }
+            }
+
+        private fun untrackActivityBoundConnection(conn: HttpURLConnection): Boolean =
+            synchronized(activityBoundConnectionsLock) {
+                activityBoundConnections.remove(conn)
+            }
 
         @Volatile
         private var permissionRequester: LegacyStoragePermissionRequester? = legacyStoragePermissionRequester
@@ -896,6 +910,7 @@ class WebViewDownloadHelper
 
             var currentUrl = urlStr.trim()
             var connection: HttpURLConnection? = null
+            var trackedAsActivityBound = false
             var redirectCount = 0
 
             try {
@@ -931,10 +946,10 @@ class WebViewDownloadHelper
                         }
                     connection = conn
                     if (requiresActivityBeforeHeaders) {
-                        activityBoundConnections.add(conn)
-                        if (disposed.get()) {
+                        if (!trackActivityBoundConnection(conn)) {
                             return@withContext
                         }
+                        trackedAsActivityBound = true
                     }
 
                     val responseCode =
@@ -963,7 +978,10 @@ class WebViewDownloadHelper
                             } else {
                                 URL(parsedUrl, location).toString()
                             }
-                        activityBoundConnections.remove(conn)
+                        if (trackedAsActivityBound) {
+                            untrackActivityBoundConnection(conn)
+                            trackedAsActivityBound = false
+                        }
                         conn.disconnect()
                         connection = null
                         currentUrl = nextUrl
@@ -991,16 +1009,14 @@ class WebViewDownloadHelper
                 val finalMime = resolveFinalMimeType(resolvedFileName, effectiveMime, isPdf)
 
                 if (isPdf && useBuiltinPdfViewer) {
-                    if (disposed.get()) {
-                        conn.disconnect()
-                        connection = null
+                    if (!trackActivityBoundConnection(conn)) {
                         return@withContext
                     }
+                    trackedAsActivityBound = true
                     val stageDir = getStageDir()
                     pruneStaleStageFiles(stageDir)
                     val stagedPdf = createUniqueStagedPdfFile(stageDir, resolvedFileName)
                     val tempFile = File(stageDir, "${UUID.randomUUID()}.tmp")
-                    activityBoundConnections.add(conn)
                     try {
                         if (disposed.get()) {
                             return@withContext
@@ -1028,14 +1044,19 @@ class WebViewDownloadHelper
                         }
                         throw e
                     } finally {
-                        activityBoundConnections.remove(conn)
+                        if (trackedAsActivityBound) {
+                            untrackActivityBoundConnection(conn)
+                            trackedAsActivityBound = false
+                        }
                     }
                 } else {
                     if (!useMediaStore && !hasLegacyStoragePermission()) {
+                        if (!trackActivityBoundConnection(conn)) {
+                            return@withContext
+                        }
+                        trackedAsActivityBound = true
                         val requester = permissionRequester
                         if (disposed.get() || requester == null) {
-                            conn.disconnect()
-                            connection = null
                             if (disposed.get()) {
                                 return@withContext
                             }
@@ -1044,7 +1065,6 @@ class WebViewDownloadHelper
                         val stageDir = getStageDir()
                         pruneStaleStageFiles(stageDir)
                         val stagedTempFile = File(stageDir, "${UUID.randomUUID()}.tmp")
-                        activityBoundConnections.add(conn)
                         try {
                             if (disposed.get()) {
                                 return@withContext
@@ -1061,7 +1081,10 @@ class WebViewDownloadHelper
                             }
                             throw e
                         } finally {
-                            activityBoundConnections.remove(conn)
+                            if (trackedAsActivityBound) {
+                                untrackActivityBoundConnection(conn)
+                                trackedAsActivityBound = false
+                            }
                             conn.disconnect()
                             connection = null
                         }
@@ -1078,6 +1101,15 @@ class WebViewDownloadHelper
                         return@withContext
                     }
 
+                    if (trackedAsActivityBound) {
+                        val released = untrackActivityBoundConnection(conn)
+                        trackedAsActivityBound = false
+                        if (!released) {
+                            // dispose() already snapshotted this connection for cancellation before
+                            // the response became an authorized public save.
+                            return@withContext
+                        }
+                    }
                     val savedUri =
                         conn.inputStream.use { input ->
                             saveInputStreamToPublicDownloads(
@@ -1091,7 +1123,10 @@ class WebViewDownloadHelper
                 }
             } finally {
                 connection?.let {
-                    activityBoundConnections.remove(it)
+                    if (trackedAsActivityBound) {
+                        untrackActivityBoundConnection(it)
+                        trackedAsActivityBound = false
+                    }
                     it.disconnect()
                 }
             }
@@ -1311,39 +1346,38 @@ class WebViewDownloadHelper
             val normalizedMime =
                 Utility.normalizeMimeType(mimeType).ifEmpty { "application/octet-stream" }
             var reservedDestFile: File? = null
+            var movedDestFile: File? = null
             try {
-                var movedDirectly = false
-                val destFile =
-                    synchronized(LEGACY_DOWNLOAD_PUBLISH_LOCK) {
-                        val reserved = reserveUniqueDestinationFile(downloadsDir, fileName)
-                        reservedDestFile = reserved
-                        movedDirectly = moveFile(stagedFile, reserved)
-                        reserved
+                synchronized(LEGACY_DOWNLOAD_PUBLISH_LOCK) {
+                    val reserved = reserveUniqueDestinationFile(downloadsDir, fileName)
+                    reservedDestFile = reserved
+                    if (moveFile(stagedFile, reserved)) {
+                        movedDestFile = reserved
+                        reservedDestFile = null
+                    } else {
+                        WebViewFileChooserHelper.deleteQuietly(reserved)
+                        reservedDestFile = null
                     }
-                if (!movedDirectly) {
-                    FileInputStream(stagedFile).use { input ->
-                        FileOutputStream(destFile).use { output ->
-                            copyStream(input, output, maxBytes)
-                        }
-                    }
-                    WebViewFileChooserHelper.deleteQuietly(stagedFile)
                 }
-                reservedDestFile = null
-                try {
-                    MediaScannerConnection.scanFile(
-                        appContext,
-                        arrayOf(destFile.absolutePath),
-                        arrayOf(normalizedMime),
-                        null,
-                    )
-                } catch (_: Exception) {
-                    // Best effort media scan
-                }
-                return null
             } catch (e: Exception) {
                 WebViewFileChooserHelper.deleteQuietly(reservedDestFile)
                 throw e
             }
+            movedDestFile?.let { dest ->
+                scanSavedDownload(dest, normalizedMime)
+                return null
+            }
+            FileInputStream(stagedFile).use { input ->
+                saveInputStreamToLegacyDownloads(
+                    downloadsDir = downloadsDir,
+                    fileName = fileName,
+                    normalizedMime = normalizedMime,
+                    input = input,
+                    maxBytes = maxBytes,
+                )
+            }
+            WebViewFileChooserHelper.deleteQuietly(stagedFile)
+            return null
         }
 
         @VisibleForTesting
@@ -1403,39 +1437,62 @@ class WebViewDownloadHelper
                 if (!downloadsDir.exists() && !downloadsDir.mkdirs() && !downloadsDir.isDirectory) {
                     throw IOException("Could not create Downloads directory: ${downloadsDir.absolutePath}")
                 }
-                val tempFile = File(downloadsDir, ".download_${UUID.randomUUID()}.tmp")
-                var reservedDestFile: File? = null
-                try {
-                    FileOutputStream(tempFile).use { output ->
-                        copyStream(input, output, maxBytes)
-                    }
-                    val finalDestFile: File
-                    synchronized(LEGACY_DOWNLOAD_PUBLISH_LOCK) {
-                        val reserved = reserveUniqueDestinationFile(downloadsDir, fileName)
-                        reservedDestFile = reserved
-                        if (!tempFile.renameTo(reserved)) {
-                            tempFile.copyTo(reserved, overwrite = true)
-                            WebViewFileChooserHelper.deleteQuietly(tempFile)
-                        }
-                        finalDestFile = reserved
-                        reservedDestFile = null
-                    }
-                    try {
-                        MediaScannerConnection.scanFile(
-                            appContext,
-                            arrayOf(finalDestFile.absolutePath),
-                            arrayOf(normalizedMime),
-                            null,
-                        )
-                    } catch (_: Exception) {
-                        // Best effort media scan
-                    }
-                    return null
-                } catch (e: Exception) {
-                    WebViewFileChooserHelper.deleteQuietly(tempFile)
-                    WebViewFileChooserHelper.deleteQuietly(reservedDestFile)
-                    throw e
+                saveInputStreamToLegacyDownloads(
+                    downloadsDir = downloadsDir,
+                    fileName = fileName,
+                    normalizedMime = normalizedMime,
+                    input = input,
+                    maxBytes = maxBytes,
+                )
+                return null
+            }
+        }
+
+        private fun saveInputStreamToLegacyDownloads(
+            downloadsDir: File,
+            fileName: String,
+            normalizedMime: String,
+            input: InputStream,
+            maxBytes: Long,
+        ) {
+            val tempFile = File(downloadsDir, ".download_${UUID.randomUUID()}.tmp")
+            var reservedDestFile: File? = null
+            try {
+                FileOutputStream(tempFile).use { output ->
+                    copyStream(input, output, maxBytes)
                 }
+                val finalDestFile: File
+                synchronized(LEGACY_DOWNLOAD_PUBLISH_LOCK) {
+                    val reserved = reserveUniqueDestinationFile(downloadsDir, fileName)
+                    reservedDestFile = reserved
+                    if (!tempFile.renameTo(reserved)) {
+                        tempFile.copyTo(reserved, overwrite = true)
+                        WebViewFileChooserHelper.deleteQuietly(tempFile)
+                    }
+                    finalDestFile = reserved
+                    reservedDestFile = null
+                }
+                scanSavedDownload(finalDestFile, normalizedMime)
+            } catch (e: Exception) {
+                WebViewFileChooserHelper.deleteQuietly(tempFile)
+                WebViewFileChooserHelper.deleteQuietly(reservedDestFile)
+                throw e
+            }
+        }
+
+        private fun scanSavedDownload(
+            file: File,
+            normalizedMime: String,
+        ) {
+            try {
+                MediaScannerConnection.scanFile(
+                    appContext,
+                    arrayOf(file.absolutePath),
+                    arrayOf(normalizedMime),
+                    null,
+                )
+            } catch (_: Exception) {
+                // Best effort media scan
             }
         }
 
@@ -1690,12 +1747,16 @@ class WebViewDownloadHelper
         }
 
         fun dispose(webView: WebView?) {
-            if (!disposed.compareAndSet(false, true)) return
+            val connectionsToDisconnect =
+                synchronized(activityBoundConnectionsLock) {
+                    if (!disposed.compareAndSet(false, true)) return
+                    val snapshot = activityBoundConnections.toList()
+                    activityBoundConnections.clear()
+                    snapshot
+                }
             jsBridgeAttached = false
             permissionRequester = null
             activityScope.cancel()
-            val connectionsToDisconnect = activityBoundConnections.toList()
-            activityBoundConnections.clear()
             if (connectionsToDisconnect.isNotEmpty()) {
                 downloadScope.launch(ioDispatcher) {
                     connectionsToDisconnect.forEach { conn ->
