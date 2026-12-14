@@ -37,6 +37,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowContentResolver
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -45,10 +46,9 @@ import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.URL
 import java.nio.charset.StandardCharsets
-import java.nio.file.FileSystems
 import java.nio.file.Files
-import java.nio.file.StandardWatchEventKinds
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
@@ -56,6 +56,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.CoroutineContext
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -1151,6 +1152,8 @@ class WebViewDownloadHelperTest {
                 },
             )
         val fallbackMoveCalls = AtomicInteger(0)
+        val firstChunkLen = 8
+        val checkpointVerified = AtomicBoolean(false)
         val helperWithFallback =
             createDirectHelper(
                 useMediaStore = false,
@@ -1159,6 +1162,43 @@ class WebViewDownloadHelperTest {
                 moveFile = { _, _ ->
                     fallbackMoveCalls.incrementAndGet()
                     false
+                },
+                stagedFileInputOpener = { file ->
+                    val delegate = FileInputStream(file)
+                    var firstReadDone = false
+                    object : InputStream() {
+                        override fun read(): Int {
+                            val single = ByteArray(1)
+                            return if (read(single, 0, 1) == -1) -1 else single[0].toInt() and 0xFF
+                        }
+
+                        override fun read(
+                            b: ByteArray,
+                            off: Int,
+                            len: Int,
+                        ): Int {
+                            if (!firstReadDone) {
+                                firstReadDone = true
+                                return delegate.read(b, off, minOf(len, firstChunkLen))
+                            }
+                            if (!checkpointVerified.get()) {
+                                assertFalse(File(downloadsDir, "cross-fs.txt").exists())
+                                val tempFiles =
+                                    downloadsDir
+                                        .listFiles()
+                                        ?.filter { it.name.startsWith(".download_") && it.name.endsWith(".tmp") }
+                                        .orEmpty()
+                                assertEquals(1, tempFiles.size)
+                                assertEquals(firstChunkLen.toLong(), tempFiles.single().length())
+                                checkpointVerified.set(true)
+                            }
+                            return delegate.read(b, off, len)
+                        }
+
+                        override fun close() {
+                            delegate.close()
+                        }
+                    }
                 },
             )
         val helperWithFailingFallback =
@@ -1184,32 +1224,9 @@ class WebViewDownloadHelperTest {
 
             val payload2 = "cross-fs-fallback-payload".toByteArray(StandardCharsets.UTF_8)
             val staged2 = File(stageDir, "stage2.tmp").apply { writeBytes(payload2) }
-            val createdNames = mutableSetOf<String>()
-            FileSystems.getDefault().newWatchService().use { watchService ->
-                downloadsDir.toPath().register(watchService, StandardWatchEventKinds.ENTRY_CREATE)
-                val uri2 = helperWithFallback.publishStagedFileToPublicDownloads(staged2, "cross-fs.txt", "text/plain")
-                assertNull(uri2)
-                val watchDeadline = System.currentTimeMillis() + 2_000L
-                while (System.currentTimeMillis() < watchDeadline) {
-                    val hasTempSibling = createdNames.any { it.startsWith(".download_") && it.endsWith(".tmp") }
-                    if (hasTempSibling && createdNames.contains("cross-fs.txt")) {
-                        break
-                    }
-                    val key = watchService.poll(200, TimeUnit.MILLISECONDS) ?: continue
-                    for (event in key.pollEvents()) {
-                        if (event.kind() == StandardWatchEventKinds.ENTRY_CREATE) {
-                            createdNames.add(event.context().toString())
-                        }
-                    }
-                    if (!key.reset()) {
-                        break
-                    }
-                }
-            }
-            assertTrue(
-                "Expected fallback copy to write to a .download_*.tmp sibling first, saw $createdNames",
-                createdNames.any { it.startsWith(".download_") && it.endsWith(".tmp") },
-            )
+            val uri2 = helperWithFallback.publishStagedFileToPublicDownloads(staged2, "cross-fs.txt", "text/plain")
+            assertNull(uri2)
+            assertTrue(checkpointVerified.get())
             assertEquals(1, fallbackMoveCalls.get())
             assertFalse(staged2.exists())
             val dest2 = File(downloadsDir, "cross-fs.txt")
@@ -1462,6 +1479,7 @@ class WebViewDownloadHelperTest {
         val allowBodyFinishLatch = CountDownLatch(1)
         val bodyCompleted = AtomicBoolean(false)
         val disconnectedBeforeBodyDone = AtomicBoolean(false)
+        val inputStreamCalls = AtomicInteger(0)
         val headersMap =
             mutableMapOf(
                 "Content-Type" to mutableListOf("text/csv"),
@@ -1499,8 +1517,9 @@ class WebViewDownloadHelperTest {
 
                 override fun getHeaderFields(): MutableMap<String, MutableList<String>> = headersMap
 
-                override fun getInputStream(): InputStream =
-                    object : InputStream() {
+                override fun getInputStream(): InputStream {
+                    inputStreamCalls.incrementAndGet()
+                    return object : InputStream() {
                         override fun read(): Int {
                             val single = ByteArray(1)
                             return if (read(single, 0, 1) == -1) -1 else single[0].toInt() and 0xFF
@@ -1539,14 +1558,16 @@ class WebViewDownloadHelperTest {
                             return -1
                         }
                     }
+                }
             }
         }
 
         val outcomes = CopyOnWriteArrayList<WebViewDownloadHelper.DownloadOutcome>()
+        val controllableIo = ControllableIoDispatcher()
         val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val helper =
             createDirectHelper(
-                ioDispatcher = Dispatchers.IO,
+                ioDispatcher = controllableIo,
                 downloadScope = ioScope,
                 useMediaStore = false,
                 legacyDownloadsDirProvider = { downloadsDir },
@@ -1586,12 +1607,15 @@ class WebViewDownloadHelperTest {
             allowHeadersLatch.countDown()
 
             assertTrue(bodyReadStartedLatch.await(5, TimeUnit.SECONDS))
+            controllableIo.pauseNewDispatches()
             helper.dispose(null)
-            Thread.sleep(50L)
+            val ranDisposalTasks = controllableIo.runAllQueuedSynchronously()
+            assertEquals(0, ranDisposalTasks)
             assertFalse(disconnectedBeforeBodyDone.get())
 
             allowBodyFinishLatch.countDown()
             assertTrue(downloadDoneLatch.await(5, TimeUnit.SECONDS))
+            assertEquals(1, inputStreamCalls.get())
             assertNull(downloadError.get())
             assertFalse(disconnectedBeforeBodyDone.get())
             assertEquals("col1,col2\n1,2\n", File(downloadsDir, "report.csv").readText())
@@ -1600,6 +1624,7 @@ class WebViewDownloadHelperTest {
             allowHeadersLatch.countDown()
             allowBodyFinishLatch.countDown()
             helper.dispose(null)
+            controllableIo.runAllQueuedSynchronously()
             ioScope.cancel()
             downloadsDir.deleteRecursively()
         }
@@ -1611,7 +1636,8 @@ class WebViewDownloadHelperTest {
         val permissionGranted = AtomicBoolean(false)
         val headersRequestedLatch = CountDownLatch(1)
         val allowHeadersLatch = CountDownLatch(1)
-        val disconnectCalled = AtomicBoolean(false)
+        val inputStreamCalls = AtomicInteger(0)
+        val disconnectCalls = AtomicInteger(0)
         val headersMap =
             mutableMapOf(
                 "Content-Type" to mutableListOf("text/csv"),
@@ -1624,16 +1650,12 @@ class WebViewDownloadHelperTest {
                 override fun usingProxy(): Boolean = false
 
                 override fun disconnect() {
-                    disconnectCalled.set(true)
-                    allowHeadersLatch.countDown()
+                    disconnectCalls.incrementAndGet()
                 }
 
                 override fun getResponseCode(): Int {
                     headersRequestedLatch.countDown()
                     allowHeadersLatch.await(5, TimeUnit.SECONDS)
-                    if (disconnectCalled.get()) {
-                        throw IOException("Socket closed")
-                    }
                     return HTTP_OK
                 }
 
@@ -1645,15 +1667,19 @@ class WebViewDownloadHelperTest {
 
                 override fun getHeaderFields(): MutableMap<String, MutableList<String>> = headersMap
 
-                override fun getInputStream(): InputStream = ByteArrayInputStream("col1,col2\n".toByteArray(StandardCharsets.UTF_8))
+                override fun getInputStream(): InputStream {
+                    inputStreamCalls.incrementAndGet()
+                    return ByteArrayInputStream("col1,col2\n".toByteArray(StandardCharsets.UTF_8))
+                }
             }
         }
 
         val outcomes = CopyOnWriteArrayList<WebViewDownloadHelper.DownloadOutcome>()
+        val controllableIo = ControllableIoDispatcher()
         val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val helper =
             createDirectHelper(
-                ioDispatcher = Dispatchers.IO,
+                ioDispatcher = controllableIo,
                 downloadScope = ioScope,
                 useMediaStore = false,
                 legacyDownloadsDirProvider = { downloadsDir },
@@ -1685,17 +1711,28 @@ class WebViewDownloadHelperTest {
             }
 
             assertTrue(headersRequestedLatch.await(5, TimeUnit.SECONDS))
+            controllableIo.pauseNewDispatches()
             helper.dispose(null)
-            permissionGranted.set(true)
+            assertEquals(0, disconnectCalls.get())
+            assertEquals(1, controllableIo.queuedTaskCount())
 
-            assertTrue(downloadDoneLatch.await(3, TimeUnit.SECONDS))
-            assertTrue(disconnectCalled.get())
+            permissionGranted.set(true)
+            allowHeadersLatch.countDown()
+
+            assertTrue(downloadDoneLatch.await(5, TimeUnit.SECONDS))
+            assertEquals(0, inputStreamCalls.get())
+            assertEquals(1, disconnectCalls.get())
+            assertEquals(1, controllableIo.queuedTaskCount())
             assertNull(downloadError.get())
             assertTrue(outcomes.isEmpty())
             assertTrue(downloadsDir.listFiles().isNullOrEmpty())
+
+            assertEquals(1, controllableIo.runAllQueuedSynchronously())
+            assertEquals(2, disconnectCalls.get())
         } finally {
             allowHeadersLatch.countDown()
             helper.dispose(null)
+            controllableIo.runAllQueuedSynchronously()
             ioScope.cancel()
             downloadsDir.deleteRecursively()
         }
@@ -1711,6 +1748,7 @@ class WebViewDownloadHelperTest {
         outcomeListener: ((WebViewDownloadHelper.DownloadOutcome) -> Unit)? = null,
         moveFile: (File, File) -> Boolean = { src, dst -> src.renameTo(dst) },
         connectionOpener: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
+        stagedFileInputOpener: (File) -> InputStream = { FileInputStream(it) },
     ): WebViewDownloadHelper =
         WebViewDownloadHelper(
             activity = activity,
@@ -1727,7 +1765,40 @@ class WebViewDownloadHelperTest {
             outcomeListener = outcomeListener,
             moveFile = moveFile,
             connectionOpener = connectionOpener,
+            stagedFileInputOpener = stagedFileInputOpener,
         )
+
+    private class ControllableIoDispatcher : CoroutineDispatcher() {
+        private val paused = AtomicBoolean(false)
+        private val queuedTasks = ConcurrentLinkedQueue<Runnable>()
+
+        fun pauseNewDispatches() {
+            paused.set(true)
+        }
+
+        fun queuedTaskCount(): Int = queuedTasks.size
+
+        fun runAllQueuedSynchronously(): Int {
+            var ran = 0
+            while (true) {
+                val task = queuedTasks.poll() ?: break
+                task.run()
+                ran++
+            }
+            return ran
+        }
+
+        override fun dispatch(
+            context: CoroutineContext,
+            block: Runnable,
+        ) {
+            if (paused.get()) {
+                queuedTasks.add(block)
+            } else {
+                Dispatchers.IO.dispatch(context, block)
+            }
+        }
+    }
 
     private class FakeMediaDownloadsProvider(
         private val rootCacheDir: File,
