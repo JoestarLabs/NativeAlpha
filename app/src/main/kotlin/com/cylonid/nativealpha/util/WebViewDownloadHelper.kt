@@ -92,6 +92,7 @@ class WebViewDownloadHelper
         private val outcomeListener: ((DownloadOutcome) -> Unit)? = null,
         private val moveFile: (File, File) -> Boolean = { src, dst -> src.renameTo(dst) },
         private val connectionOpener: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
+        private val stagedFileInputOpener: (File) -> InputStream = { FileInputStream(it) },
     ) {
         fun interface LegacyStoragePermissionRequester {
             fun requestPermission(
@@ -1325,7 +1326,7 @@ class WebViewDownloadHelper
             }
             if (useMediaStore && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val uri =
-                    FileInputStream(stagedFile).use { input ->
+                    stagedFileInputOpener(stagedFile).use { input ->
                         saveInputStreamToPublicDownloads(
                             fileName = fileName,
                             mimeType = mimeType,
@@ -1367,7 +1368,7 @@ class WebViewDownloadHelper
                 scanSavedDownload(dest, normalizedMime)
                 return null
             }
-            FileInputStream(stagedFile).use { input ->
+            stagedFileInputOpener(stagedFile).use { input ->
                 saveInputStreamToLegacyDownloads(
                     downloadsDir = downloadsDir,
                     fileName = fileName,
