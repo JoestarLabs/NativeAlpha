@@ -1,5 +1,34 @@
 # Changelog
 
+## [1.6.10](https://github.com/JoestarLabs/NativeAlpha/compare/v1.6.9...v1.6.10) (2026-12-17)
+
+
+### Features
+
+* **sandbox:** add global sandbox option in Global Web App Settings ([64a34e4](https://github.com/JoestarLabs/NativeAlpha/commit/64a34e4f07c9c9b688a4bab145881963ea88436b)), refs [#71](https://github.com/JoestarLabs/NativeAlpha/issues/71)
+
+
+### Bug Fixes
+
+* **ci:** allow idempotent retry when beta tag already points to target SHA ([0ca9ecd](https://github.com/JoestarLabs/NativeAlpha/commit/0ca9ecd0d98fde760e6bfd79f998a29fc9525465))
+* **ci:** harden beta release ordering, versionCode bounds, and README wording ([d537cbe](https://github.com/JoestarLabs/NativeAlpha/commit/d537cbe947e6b6102d29ccea8bd12608be0dd7d2))
+* **ci:** harden beta tag creation, draft handling, and stable slot bounds ([87dcf37](https://github.com/JoestarLabs/NativeAlpha/commit/87dcf377e9b913b3ebc2412b2be79c5eab133fde))
+* **deps:** update dependency org.json:json to v20261213 ([9b99d40](https://github.com/JoestarLabs/NativeAlpha/commit/9b99d40252e63597ba930caddcba7523e3aeccf2))
+* **download:** add WebViewDownloadHelper for blob, data, and authenticated HTTP downloads ([1bb3480](https://github.com/JoestarLabs/NativeAlpha/commit/1bb34800effa7e4da141803e01b67f626073ad06))
+* **download:** address CodeRabbit review feedback on PR [#101](https://github.com/JoestarLabs/NativeAlpha/issues/101) ([ccf62ec](https://github.com/JoestarLabs/NativeAlpha/commit/ccf62ec48f0ea373a6becc6f8ee50fc9f6f082df))
+* **download:** address fourth CodeRabbit review feedback on PR [#101](https://github.com/JoestarLabs/NativeAlpha/issues/101) ([736a16d](https://github.com/JoestarLabs/NativeAlpha/commit/736a16d3ac7c753ec3c420dd44c0cbf32595f8e9))
+* **download:** address second CodeRabbit review feedback on PR [#101](https://github.com/JoestarLabs/NativeAlpha/issues/101) ([e429b99](https://github.com/JoestarLabs/NativeAlpha/commit/e429b99faf97bafe206ace53b927e469dcb16390))
+* **download:** address third CodeRabbit review feedback on PR [#101](https://github.com/JoestarLabs/NativeAlpha/issues/101) ([dccbf28](https://github.com/JoestarLabs/NativeAlpha/commit/dccbf289ae5e94aa0f9b1a9621d2742ee79aed00))
+* **download:** harden filename parsing, manifest storage scope, and snackbar helpers ([109bd75](https://github.com/JoestarLabs/NativeAlpha/commit/109bd75e3792bbb39f7a8ef797709ecc0107a1da))
+* **sandbox:** avoid reactivating deleted apps on HTTP accept and verify settings draft/save ([1e08eb2](https://github.com/JoestarLabs/NativeAlpha/commit/1e08eb248b10ec2198d33a17d5f1bc7a5a821eb2))
+* **sandbox:** avoid stale read-path saves, guard retained IDs, and keep WebView open on swipe launch failure ([0616df6](https://github.com/JoestarLabs/NativeAlpha/commit/0616df649140c44e99dc90518cb6a914b501a55c))
+* **sandbox:** init App context before providers and sync sandbox cache after HTTP allow ([f8c115f](https://github.com/JoestarLabs/NativeAlpha/commit/f8c115f0c9166f2d50d395f18c7ed206b7f862d3))
+* **sandbox:** retain valid containerId on toggle and persist effective settings on HTTP accept ([cc1e0a9](https://github.com/JoestarLabs/NativeAlpha/commit/cc1e0a9cdec5e9640b1f06ec7b08a288d82c9b08))
+* **sandbox:** route HTTP allowance persistence through main-process provider ([3035c2c](https://github.com/JoestarLabs/NativeAlpha/commit/3035c2cb9a0d9e438e0b51245ca80d085485fe00))
+* **shortcut:** restore direct shortcut animations and reduce sandbox process RAM ([4f8c4b1](https://github.com/JoestarLabs/NativeAlpha/commit/4f8c4b197d73088a0d6483a584b7756171fd1785)), refs [#71](https://github.com/JoestarLabs/NativeAlpha/issues/71)
+* **upload:** add WebViewFileChooserHelper supporting ClipData, multi-MIME, and camera capture ([4bb48c1](https://github.com/JoestarLabs/NativeAlpha/commit/4bb48c18b4c2dc3279d75d1eb5992bd016d1c88d))
+* **webview:** integrate hardened file chooser and unified download helper in WebViewActivity ([09c7b15](https://github.com/JoestarLabs/NativeAlpha/commit/09c7b1557d24c9016b6b092d65468e38096eb020))
+
 ## [1.6.9](https://github.com/JoestarLabs/NativeAlpha/compare/v1.6.8...v1.6.9) (2026-12-08)
 
 
