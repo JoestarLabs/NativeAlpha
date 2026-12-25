@@ -803,11 +803,17 @@ fun WebAppSettingsScreen(
                                 if (isGlobalWebApp) {
                                     containerId = Const.NO_CONTAINER
                                 } else if (isChecked) {
-                                    if (!SandboxManager.isValidSandboxId(containerId)) {
+                                    val hadValidContainer = SandboxManager.isValidSandboxId(containerId)
+                                    if (!hadValidContainer) {
                                         containerId = SandboxManager.getInstance().calculateNextFreeContainerId()
                                     }
                                     if (dataDirSuffix.isNullOrBlank()) {
-                                        dataDirSuffix = SandboxManager.createNewDataDirectorySuffix(this)
+                                        dataDirSuffix =
+                                            if (hadValidContainer) {
+                                                SandboxManager.getDataDirectorySuffix(this)
+                                            } else {
+                                                SandboxManager.createNewDataDirectorySuffix(this)
+                                            }
                                     }
                                 }
                             }

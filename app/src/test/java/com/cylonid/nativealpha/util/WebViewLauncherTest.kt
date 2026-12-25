@@ -175,7 +175,7 @@ class WebViewLauncherTest {
         assertEquals(0, persistedIntent.flags and Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
 
         // Live task in another dynamic slot takes precedence over persisted file when cache is empty.
-        WebViewLauncher.clearSlotCache(clearPersisted = true)
+        WebViewLauncher.clearSlotCache(clearPersisted = false)
         val am = context.getSystemService(ActivityManager::class.java)!!
         val shadowAm = Shadows.shadowOf(am)
         val liveTask = Shadow.newInstanceOf(ActivityManager.AppTask::class.java)
@@ -191,6 +191,49 @@ class WebViewLauncherTest {
         val liveIntent = WebViewLauncher.createShortcutIntent(app, context)
         assertNotNull(liveIntent)
         assertEquals(WebSandboxActivity15::class.java.name, liveIntent!!.component?.className)
+    }
+
+    @Test
+    fun testCreateShortcutIntentIgnoresStaleCachedSlotWhenOwnershipMoved() {
+        val appA =
+            WebApp("https://app-a.example", 31, 0).apply {
+                isUseContainer = true
+                containerId = 2
+            }
+        val appB =
+            WebApp("https://app-b.example", 32, 1).apply {
+                isUseContainer = true
+                containerId = 8
+            }
+        // Populate in-memory cache with appA -> 8, then overwrite persisted ownership with appB -> 8 and appA -> 2.
+        WebViewLauncher.recordLiveSandboxSlot(context, 8, appA.ID)
+        assertEquals(8, WebViewLauncher.getLastSandboxSlot(appA.ID))
+
+        val stateFile = java.io.File(context.noBackupFilesDir, "sandbox_slots.state")
+        stateFile.writeText("2=${appA.ID}:0:-1\n8=${appB.ID}:0:-1\n")
+
+        val resolved = WebViewLauncher.createShortcutIntent(appA, context)
+        assertNotNull(resolved)
+        assertEquals(WebSandboxActivity2::class.java.name, resolved!!.component?.className)
+
+        // Also ensure a live task owned by appB in slot 8 beats the stale cache even without persisted state.
+        WebViewLauncher.recordLiveSandboxSlot(context, 8, appA.ID)
+        stateFile.delete()
+        val am = context.getSystemService(ActivityManager::class.java)!!
+        val shadowAm = Shadows.shadowOf(am)
+        val appBTask = Shadow.newInstanceOf(ActivityManager.AppTask::class.java)
+        val shadowAppB = Shadow.extract<ShadowLauncherTestAppTask>(appBTask)
+        shadowAppB.taskInfoValue =
+            ActivityManager.RecentTaskInfo().apply {
+                taskId = 909
+                numActivities = 1
+                baseIntent = WebViewLauncher.createWebViewIntentForSlot(appB, 8, context)!!
+            }
+        shadowAm.setAppTasks(listOf(appBTask))
+
+        val resolvedWithLiveConflict = WebViewLauncher.createShortcutIntent(appA, context)
+        assertNotNull(resolvedWithLiveConflict)
+        assertEquals(WebSandboxActivity2::class.java.name, resolvedWithLiveConflict!!.component?.className)
     }
 
     @Test

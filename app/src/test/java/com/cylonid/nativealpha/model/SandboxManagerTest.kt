@@ -226,6 +226,40 @@ class SandboxManagerTest {
     }
 
     @Test
+    fun testCreateNewDataDirectorySuffixIsUniqueAcrossCallsForSameId() {
+        val app = WebApp("https://app.example", 7, 0)
+        val suffix1 = SandboxManager.createNewDataDirectorySuffix(app)
+        val suffix2 = SandboxManager.createNewDataDirectorySuffix(app)
+        assertTrue(suffix1.startsWith("webapp_7_"))
+        assertTrue(suffix2.startsWith("webapp_7_"))
+        assertTrue(suffix1.matches(Regex("[A-Za-z0-9_]+")))
+        assertTrue(suffix2.matches(Regex("[A-Za-z0-9_]+")))
+        assertTrue(suffix1 != suffix2)
+    }
+
+    @Test
+    fun testDeduplicateFreezesLegacySuffixForDormantAppsWithoutBlockingSlot() {
+        val dormant =
+            WebApp("https://dormant.example", 10, 0).apply {
+                isOverrideGlobalSettings = true
+                isUseContainer = false
+                containerId = 3
+            }
+        val active =
+            WebApp("https://active.example", 11, 1).apply {
+                isOverrideGlobalSettings = true
+                isUseContainer = true
+                containerId = 3
+            }
+
+        assertTrue(sandboxManager.deduplicateAssignedContainers(listOf(dormant, active), false))
+        assertEquals("3dormantexample_10", dormant.dataDirSuffix)
+        assertEquals(3, dormant.containerId)
+        assertEquals("3activeexample_11", active.dataDirSuffix)
+        assertEquals(3, active.containerId)
+    }
+
+    @Test
     fun testCalculateNextFreeContainerIdSkipsGloballySandboxedApps() {
         val dm = DataManager.getInstance()
         dm.websites.clear()
