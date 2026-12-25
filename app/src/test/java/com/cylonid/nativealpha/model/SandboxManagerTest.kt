@@ -260,6 +260,51 @@ class SandboxManagerTest {
     }
 
     @Test
+    fun testCreateDeterministicDataDirectorySuffixIsStableAndDistinguishesUrls() {
+        val appA = WebApp("https://alpha.example", 5, 0)
+        val appB = WebApp("https://beta.example", 5, 0)
+        val first = SandboxManager.createDeterministicDataDirectorySuffix(appA)
+        val second = SandboxManager.createDeterministicDataDirectorySuffix(appA)
+        val other = SandboxManager.createDeterministicDataDirectorySuffix(appB)
+
+        assertEquals(first, second)
+        assertTrue(SandboxManager.isValidDataDirectorySuffix(first))
+        assertTrue(first != other)
+    }
+
+    @Test
+    fun testDeduplicateRejectsInvalidSuffixesAndDisambiguatesDuplicateSuffixes() {
+        val invalid =
+            WebApp("https://invalid.example", 12, 0).apply {
+                isOverrideGlobalSettings = true
+                isUseContainer = true
+                containerId = 4
+                dataDirSuffix = "../escape"
+            }
+        assertEquals("4invalidexample_12", SandboxManager.getDataDirectorySuffix(invalid))
+
+        val first =
+            WebApp("https://first.example", 13, 1).apply {
+                isOverrideGlobalSettings = true
+                isUseContainer = true
+                containerId = 5
+                dataDirSuffix = "shared_profile"
+            }
+        val second =
+            WebApp("https://second.example", 14, 2).apply {
+                isOverrideGlobalSettings = true
+                isUseContainer = true
+                containerId = 6
+                dataDirSuffix = "shared_profile"
+            }
+
+        assertTrue(sandboxManager.deduplicateAssignedContainers(listOf(invalid, first, second), false))
+        assertEquals("4invalidexample_12", invalid.dataDirSuffix)
+        assertEquals("shared_profile", first.dataDirSuffix)
+        assertEquals("webapp_secondexample_14", second.dataDirSuffix)
+    }
+
+    @Test
     fun testCalculateNextFreeContainerIdSkipsGloballySandboxedApps() {
         val dm = DataManager.getInstance()
         dm.websites.clear()

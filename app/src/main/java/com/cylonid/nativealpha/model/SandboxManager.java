@@ -2,6 +2,7 @@ package com.cylonid.nativealpha.model;
 
 import timber.log.Timber;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import java.util.stream.IntStream;
 
@@ -26,19 +27,53 @@ public class SandboxManager {
 		return instance;
 	}
 
+	public static boolean isValidDataDirectorySuffix(@Nullable String suffix) {
+		return suffix != null && !suffix.isEmpty() && suffix.matches("[A-Za-z0-9_]+");
+	}
+
 	@NonNull
 	public static String getDataDirectorySuffix(@NonNull WebApp webapp) {
 		String stored = webapp.getDataDirSuffix();
-		if (stored != null && !stored.trim().isEmpty()) {
+		if (isValidDataDirectorySuffix(stored)) {
 			return stored;
 		}
+		return getLegacyDataDirectorySuffix(webapp);
+	}
+
+	@NonNull
+	private static String getLegacyDataDirectorySuffix(@NonNull WebApp webapp) {
 		return webapp.getContainerId() + webapp.getAlphanumericBaseUrl() + "_" + webapp.getID();
+	}
+
+	@NonNull
+	public static String createDeterministicDataDirectorySuffix(@NonNull WebApp webapp) {
+		return "webapp_" + webapp.getAlphanumericBaseUrl() + "_" + webapp.getID();
 	}
 
 	@NonNull
 	public static String createNewDataDirectorySuffix(@NonNull WebApp webapp) {
 		String token = java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 12);
 		return "webapp_" + webapp.getID() + "_" + token;
+	}
+
+	@NonNull
+	private static String makeUniqueSuffix(@NonNull String preferred, @NonNull WebApp webapp,
+			@NonNull java.util.Set<String> usedSuffixes) {
+		String base = isValidDataDirectorySuffix(preferred)
+				? preferred
+				: createDeterministicDataDirectorySuffix(webapp);
+		if (!usedSuffixes.contains(base)) {
+			return base;
+		}
+		String deterministic = createDeterministicDataDirectorySuffix(webapp);
+		if (!usedSuffixes.contains(deterministic)) {
+			return deterministic;
+		}
+		int n = 1;
+		while (usedSuffixes.contains(deterministic + "_" + n)) {
+			n++;
+		}
+		return deterministic + "_" + n;
 	}
 
 	public int calculateNextFreeContainerId() {
@@ -73,11 +108,13 @@ public class SandboxManager {
 		if (websites == null || websites.isEmpty()) {
 			return false;
 		}
-		// First freeze each app's current data directory suffix (including dormant
-		// apps that still hold a valid containerId) before changing any containerId,
-		// so deduplicating across all 16 sandbox slots or editing a dormant app's URL
-		// never drops existing WebView cookies or sessions.
+		// First freeze and validate each app's data directory suffix (including
+		// dormant apps that still hold a valid containerId) before changing any
+		// containerId, so deduplicating across all 16 sandbox slots, editing a
+		// dormant app's URL, or importing duplicate/invalid backup suffixes never
+		// drops cookies or shares directories across distinct WebApps.
 		boolean[] used = new boolean[NUM_OF_SANDBOXES];
+		java.util.Set<String> usedSuffixes = new java.util.HashSet<>();
 		java.util.List<WebApp> duplicates = new java.util.ArrayList<>();
 		boolean changed = false;
 		for (WebApp w : websites) {
@@ -89,10 +126,20 @@ public class SandboxManager {
 				continue;
 			}
 			String storedSuffix = w.getDataDirSuffix();
-			if (storedSuffix == null || storedSuffix.trim().isEmpty()) {
-				w.setDataDirSuffix(getDataDirectorySuffix(w));
+			String resolvedSuffix;
+			if (!isValidDataDirectorySuffix(storedSuffix)) {
+				resolvedSuffix = makeUniqueSuffix(getLegacyDataDirectorySuffix(w), w, usedSuffixes);
+				w.setDataDirSuffix(resolvedSuffix);
 				changed = true;
+			} else if (usedSuffixes.contains(storedSuffix)) {
+				resolvedSuffix = makeUniqueSuffix(createDeterministicDataDirectorySuffix(w), w, usedSuffixes);
+				w.setDataDirSuffix(resolvedSuffix);
+				changed = true;
+			} else {
+				resolvedSuffix = storedSuffix;
 			}
+			usedSuffixes.add(resolvedSuffix);
+
 			boolean isSandboxed = w.isOverrideGlobalSettings() ? w.isUseContainer() : globalSandboxEnabled;
 			if (!isSandboxed) {
 				continue;
