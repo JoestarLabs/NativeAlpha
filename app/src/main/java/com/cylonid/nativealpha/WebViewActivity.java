@@ -40,6 +40,7 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebHistoryItem;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
@@ -117,6 +118,8 @@ public class WebViewActivity extends AppCompatActivity
 	private WebView wv;
 	private ProgressBar progressBar;
 	private boolean currently_reloading = true;
+	private boolean restoreCacheModeAfterReload = false;
+	private int savedCacheMode = WebSettings.LOAD_DEFAULT;
 	private GeolocationPermissions.Callback mGeoPermissionRequestCallback = null;
 	private String mGeoPermissionRequestOrigin = null;
 	private PermissionRequest pendingWebPermissionRequest = null;
@@ -615,6 +618,22 @@ public class WebViewActivity extends AppCompatActivity
 	@Override
 	public void onReload() {
 		wv.reload();
+	}
+
+	@Override
+	public void onForceClearCache() {
+		if (wv == null) {
+			return;
+		}
+		WebSettings settings = wv.getSettings();
+		if (!restoreCacheModeAfterReload) {
+			savedCacheMode = settings.getCacheMode();
+			restoreCacheModeAfterReload = true;
+		}
+		settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+		wv.clearCache(true);
+		wv.reload();
+		NotificationUtils.showToast(this, getString(R.string.cache_cleared), Toast.LENGTH_SHORT);
 	}
 
 	@Override
@@ -1691,6 +1710,10 @@ public class WebViewActivity extends AppCompatActivity
 
 		@Override
 		public void onPageFinished(WebView view, String url) {
+			if (restoreCacheModeAfterReload && view != null) {
+				view.getSettings().setCacheMode(savedCacheMode);
+				restoreCacheModeAfterReload = false;
+			}
 			if ("about:blank".equals(url) && wv != null) {
 				String langExtension = LocaleUtils.getFileEnding();
 				wv.loadUrl("file:///android_asset/errorSite/error_" + langExtension + ".html");

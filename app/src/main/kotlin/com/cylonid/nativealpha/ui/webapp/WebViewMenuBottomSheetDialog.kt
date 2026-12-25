@@ -120,6 +120,7 @@ class WebViewMenuBottomSheetDialogFragment : BottomSheetDialogFragment() {
                 onShare = { listener?.onShare() },
                 onCopyUrl = { listener?.onCopyUrl() },
                 onMainMenu = { listener?.onMainMenu() },
+                onForceClearCache = { listener?.onForceClearCache() },
                 onFallbackContextMenu = { listener?.onFallbackContextMenu() },
                 onCloseWebApp = { listener?.onCloseWebApp() },
                 onDismiss = { dismiss() },
@@ -140,6 +141,7 @@ fun WebViewMenuBottomSheetContent(
     onShare: () -> Unit,
     onCopyUrl: () -> Unit,
     onMainMenu: () -> Unit,
+    onForceClearCache: () -> Unit,
     onFallbackContextMenu: () -> Unit,
     onCloseWebApp: () -> Unit,
     onDismiss: () -> Unit,
@@ -201,6 +203,7 @@ fun WebViewMenuBottomSheetContent(
 
             WebViewMenuActionList(
                 onMainMenu = onMainMenu,
+                onForceClearCache = onForceClearCache,
                 onFallbackContextMenu = onFallbackContextMenu,
                 onCloseWebApp = onCloseWebApp,
                 onDismiss = onDismiss,

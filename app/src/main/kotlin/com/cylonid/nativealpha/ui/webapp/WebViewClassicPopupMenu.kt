@@ -63,6 +63,10 @@ object WebViewClassicPopupMenu {
                     listener.onFallbackContextMenu()
                     true
                 }
+                R.id.cmItemForceClearCache -> {
+                    listener.onForceClearCache()
+                    true
+                }
                 R.id.cmItemCloseWebApp -> {
                     listener.onCloseWebApp()
                     true
