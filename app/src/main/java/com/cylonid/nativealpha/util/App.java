@@ -37,7 +37,7 @@ public class App extends Application {
 		}
 	}
 
-	private static boolean isSandboxProcess() {
+	public static boolean isSandboxProcess() {
 		String processName = Application.getProcessName();
 		return processName != null && processName.contains(":web_sandbox_");
 	}

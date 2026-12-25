@@ -802,8 +802,13 @@ fun WebAppSettingsScreen(
                                 isUseContainer = isChecked
                                 if (isGlobalWebApp) {
                                     containerId = Const.NO_CONTAINER
-                                } else if (isChecked && !SandboxManager.isValidSandboxId(containerId)) {
-                                    containerId = SandboxManager.getInstance().calculateNextFreeContainerId()
+                                } else if (isChecked) {
+                                    if (!SandboxManager.isValidSandboxId(containerId)) {
+                                        containerId = SandboxManager.getInstance().calculateNextFreeContainerId()
+                                    }
+                                    if (dataDirSuffix.isNullOrBlank()) {
+                                        dataDirSuffix = SandboxManager.createNewDataDirectorySuffix(this)
+                                    }
                                 }
                             }
                         },

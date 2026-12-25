@@ -5,6 +5,7 @@ import com.google.gson.GsonBuilder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -58,5 +59,21 @@ class WebAppDeserializerTest {
         val webAppNormal = gson.fromJson(jsonNormal, WebApp::class.java)
         assertNotNull(webAppNormal)
         assertEquals(0, webAppNormal.adBlockSettings.size)
+    }
+
+    @Test
+    fun testDataDirSuffixDeserializationAndLegacyFallback() {
+        val jsonLegacy = """{"baseUrl": "https://linkedin.com", "ID": 7, "containerId": 2, "isUseContainer": true}"""
+        val legacyApp = gson.fromJson(jsonLegacy, WebApp::class.java)
+        assertNotNull(legacyApp)
+        assertNull(legacyApp.dataDirSuffix)
+        assertEquals("2linkedincom_7", SandboxManager.getDataDirectorySuffix(legacyApp))
+
+        val jsonExplicit =
+            """{"baseUrl": "https://linkedin.com", "ID": 7, "containerId": 8, "isUseContainer": true, "dataDirSuffix": "2linkedincom_7"}"""
+        val explicitApp = gson.fromJson(jsonExplicit, WebApp::class.java)
+        assertNotNull(explicitApp)
+        assertEquals("2linkedincom_7", explicitApp.dataDirSuffix)
+        assertEquals("2linkedincom_7", SandboxManager.getDataDirectorySuffix(explicitApp))
     }
 }

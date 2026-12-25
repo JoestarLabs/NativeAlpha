@@ -209,9 +209,6 @@ public class DataManager {
 
 		max_assigned_ID = appdata.getInt(shared_pref_max_id, max_assigned_ID);
 		SandboxManager.getInstance().setNextContainer(appdata.getInt(shared_pref_next_container, 0));
-		if (!unreadableWebsiteData && SandboxManager.getInstance().deduplicateAssignedContainers(websites)) {
-			this.saveWebAppData();
-		}
 
 		if (!appdata.getBoolean(shared_pref_global_settings_json, false)
 				&& !appdata.contains(shared_pref_globalsettings)) {
@@ -238,8 +235,15 @@ public class DataManager {
 			assertGlobalWebappData();
 			if (oldDataFormat != DataVersionConverter.getDataFormat(currentDataFormattedJson))
 				this.saveGlobalSettings();
-			if (!unreadableWebsiteData) {
-				ensureContainerIdsForGlobalSandbox();
+		}
+
+		if (!unreadableWebsiteData) {
+			boolean globalSandboxEnabled = settings != null && settings.getGlobalWebApp() != null
+					&& settings.getGlobalWebApp().isUseContainer();
+			ensureContainerIdsForGlobalSandbox();
+			if (SandboxManager.getInstance().deduplicateAssignedContainers(websites, globalSandboxEnabled)
+					&& !App.isSandboxProcess()) {
+				this.saveWebAppData();
 			}
 		}
 
@@ -318,10 +322,14 @@ public class DataManager {
 			if (w != null && w.isActiveEntry() && !w.isOverrideGlobalSettings()
 					&& !SandboxManager.isValidSandboxId(w.getContainerId())) {
 				w.setContainerId(SandboxManager.getInstance().calculateNextFreeContainerId());
+				String storedSuffix = w.getDataDirSuffix();
+				if (storedSuffix == null || storedSuffix.trim().isEmpty()) {
+					w.setDataDirSuffix(SandboxManager.createNewDataDirectorySuffix(w));
+				}
 				changed = true;
 			}
 		}
-		if (changed) {
+		if (changed && !App.isSandboxProcess()) {
 			saveWebAppData();
 		}
 		return changed;
