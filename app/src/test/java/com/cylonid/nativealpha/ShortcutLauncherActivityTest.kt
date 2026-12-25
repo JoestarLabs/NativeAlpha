@@ -62,7 +62,7 @@ class ShortcutLauncherActivityTest {
     }
 
     @Test
-    fun testWarmStartMovesExistingLiveTaskInDynamicSlotToFrontWithoutStartingActivity() {
+    fun testWarmStartHandsOffToExistingLiveTaskInDynamicSlot() {
         val app = DataManager.getInstance().websites[0]
         val am = context.getSystemService(ActivityManager::class.java)!!
         val shadowAm = Shadows.shadowOf(am)
@@ -81,8 +81,10 @@ class ShortcutLauncherActivityTest {
         val activity = controller.get()
 
         assertTrue(activity.isFinishing)
-        assertTrue(shadowTask.movedToFront)
-        assertNull(Shadows.shadowOf(activity).nextStartedActivity)
+        val handedOff = Shadows.shadowOf(activity).nextStartedActivity
+        assertNotNull(handedOff)
+        assertEquals(WebSandboxActivity10::class.java.name, handedOff!!.component?.className)
+        assertEquals(0, handedOff.getIntExtra(Const.INTENT_WEBAPPID, -1))
         controller.destroy()
     }
 

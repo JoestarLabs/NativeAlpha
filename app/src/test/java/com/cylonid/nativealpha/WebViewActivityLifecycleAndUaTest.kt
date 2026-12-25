@@ -461,8 +461,51 @@ class WebViewActivityLifecycleAndUaTest {
 
         assertTrue(activity.isFinishing)
         assertNull(activity.webView)
-        assertTrue(shadowExisting.movedToFront)
-        assertNull(Shadows.shadowOf(activity).nextStartedActivity)
+        val handedOff = Shadows.shadowOf(activity).nextStartedActivity
+        assertNotNull(handedOff)
+        assertEquals(WebSandboxActivity1::class.java.name, handedOff!!.component?.className)
+        assertEquals(1, handedOff.getIntExtra(Const.INTENT_WEBAPPID, -1))
+        controller.destroy()
+    }
+
+    @Test
+    fun testDuplicateLaunchInMismatchedSlotHandsOffToLiveDynamicSlotViaStartActivity() {
+        val dm = DataManager.getInstance()
+        val linkedin =
+            WebApp("https://linkedin.com", 1, 1).apply {
+                title = "LinkedIn"
+                isOverrideGlobalSettings = true
+                isUseContainer = true
+                containerId = 2
+            }
+        dm.websites.add(linkedin)
+        dm.saveWebAppData()
+
+        val am = context.getSystemService(ActivityManager::class.java)!!
+        val shadowAm = Shadows.shadowOf(am)
+        val liveDynamicTask = Shadow.newInstanceOf(ActivityManager.AppTask::class.java)
+        val shadowLive = Shadow.extract<ShadowLauncherTestAppTask>(liveDynamicTask)
+        shadowLive.taskInfoValue =
+            ActivityManager.RecentTaskInfo().apply {
+                taskId = 888
+                numActivities = 1
+                baseIntent = WebViewLauncher.createWebViewIntentForSlot(linkedin, 8, context)!!
+            }
+        shadowAm.setAppTasks(listOf(liveDynamicTask))
+
+        val staleSlotIntent =
+            Intent(context, WebSandboxActivity2::class.java).apply {
+                putExtra(Const.INTENT_WEBAPPID, 1)
+            }
+        val controller = Robolectric.buildActivity(WebSandboxActivity2::class.java, staleSlotIntent).create()
+        val activity = controller.get()
+
+        assertTrue(activity.isFinishing)
+        assertNull(activity.webView)
+        val handedOff = Shadows.shadowOf(activity).nextStartedActivity
+        assertNotNull(handedOff)
+        assertEquals(WebSandboxActivity8::class.java.name, handedOff!!.component?.className)
+        assertEquals(1, handedOff.getIntExtra(Const.INTENT_WEBAPPID, -1))
         controller.destroy()
     }
 
