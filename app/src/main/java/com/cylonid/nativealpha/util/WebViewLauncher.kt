@@ -531,7 +531,14 @@ object WebViewLauncher {
             defaultOnLockFailure = { false },
         ) { slotOwners, commit ->
             if (activityManager != null &&
-                moveExistingLiveTaskToFront(webapp, activityManager, callerTaskId, excludedSlot, slotOwners)
+                moveExistingLiveTaskToFront(
+                    webapp = webapp,
+                    activityManager = activityManager,
+                    caller = c,
+                    excludeTaskId = callerTaskId,
+                    excludedSlot = excludedSlot,
+                    slotOwners = slotOwners,
+                )
             ) {
                 runCatching { commit() }
                 return@withCrossProcessSlotLock true
@@ -605,13 +612,31 @@ object WebViewLauncher {
         }
     }
 
+    private fun bringLiveTaskToFront(
+        webapp: WebApp,
+        liveSlot: Int,
+        task: ActivityManager.AppTask,
+        caller: Context,
+        preferActivityLaunch: Boolean,
+    ): Boolean {
+        if (preferActivityLaunch && caller is Activity) {
+            val targetIntent = createWebViewIntentForSlot(webapp, liveSlot, caller)
+            if (targetIntent != null && runCatching { caller.startActivity(targetIntent) }.isSuccess) {
+                return true
+            }
+        }
+        return runCatching { task.moveToFront() }.isSuccess
+    }
+
     private fun moveExistingLiveTaskToFront(
         webapp: WebApp,
         activityManager: ActivityManager,
+        caller: Context,
         excludeTaskId: Int,
         excludedSlot: Int,
         slotOwners: MutableMap<Int, SlotRecord>,
     ): Boolean {
+        val preferActivityLaunch = caller is ShortcutLauncherActivity || caller is WebViewActivity
         var moved = false
         val emptyMatchingTasks = ArrayList<ActivityManager.AppTask>()
         for (task in activityManager.appTasks.orEmpty()) {
@@ -625,13 +650,16 @@ object WebViewLauncher {
 
             val matchesMode = isMatchingModeComponent(webapp, baseIntent.component, excludedSlot)
             if (matchesMode && taskInfo.numActivities > 0 && !moved) {
-                if (runCatching { task.moveToFront() }.isSuccess) {
-                    moved = true
+                val liveSlot =
                     if (webapp.isUseContainer) {
-                        val slot = getSandboxSlotForComponent(baseIntent.component)
-                        if (slot != Const.NO_CONTAINER) {
-                            assignSlotOwner(slotOwners, webapp.ID, slot, pendingUntilElapsedMs = 0L)
-                        }
+                        getSandboxSlotForComponent(baseIntent.component)
+                    } else {
+                        Const.NO_CONTAINER
+                    }
+                if (bringLiveTaskToFront(webapp, liveSlot, task, caller, preferActivityLaunch)) {
+                    moved = true
+                    if (webapp.isUseContainer && liveSlot != Const.NO_CONTAINER) {
+                        assignSlotOwner(slotOwners, webapp.ID, liveSlot, pendingUntilElapsedMs = 0L)
                     }
                     continue
                 }
@@ -853,13 +881,16 @@ object WebViewLauncher {
 
                 val matchesMode = isMatchingModeComponent(webapp, baseIntent.component)
                 if (matchesMode && taskInfo.numActivities > 0 && !moved) {
-                    if (runCatching { task.moveToFront() }.isSuccess) {
-                        moved = true
+                    val liveSlot =
                         if (webapp.isUseContainer) {
-                            val slot = getSandboxSlotForComponent(baseIntent.component)
-                            if (slot != Const.NO_CONTAINER) {
-                                assignSlotOwner(slotOwners, webapp.ID, slot, pendingUntilElapsedMs = 0L)
-                            }
+                            getSandboxSlotForComponent(baseIntent.component)
+                        } else {
+                            Const.NO_CONTAINER
+                        }
+                    if (bringLiveTaskToFront(webapp, liveSlot, task, activity, preferActivityLaunch = true)) {
+                        moved = true
+                        if (webapp.isUseContainer && liveSlot != Const.NO_CONTAINER) {
+                            assignSlotOwner(slotOwners, webapp.ID, liveSlot, pendingUntilElapsedMs = 0L)
                         }
                         continue
                     }

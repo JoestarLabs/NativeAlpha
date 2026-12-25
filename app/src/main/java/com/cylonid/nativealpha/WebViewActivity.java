@@ -263,13 +263,13 @@ public class WebViewActivity extends AppCompatActivity
 		if (webapp.isUseContainer() != isSandboxActivity) {
 			ShortcutIconUtils.syncPinnedShortcutIntents(this, DataManager.getInstance().getActiveWebsites());
 			WebViewLauncher.startWebView(webapp, this);
-			finishAndRemoveTask();
+			finishRedirectWithoutTransition();
 			return;
 		}
 
 		if (WebViewLauncher.moveOtherExistingTaskToFront(webapp, this)) {
 			ShortcutIconUtils.syncPinnedShortcutIntents(this, DataManager.getInstance().getActiveWebsites());
-			finishAndRemoveTask();
+			finishRedirectWithoutTransition();
 			return;
 		}
 
@@ -284,7 +284,7 @@ public class WebViewActivity extends AppCompatActivity
 				if (WebViewLauncher.startWebViewExcludingSlot(webapp, currentSlot, this)
 						|| WebViewLauncher.startWebViewEvictingExcludingSlot(webapp, currentSlot, this)) {
 					ShortcutIconUtils.syncPinnedShortcutIntents(this, DataManager.getInstance().getActiveWebsites());
-					finishAndRemoveTask();
+					finishRedirectWithoutTransition();
 					return;
 				}
 				SandboxManager.getInstance().unregisterCurrentProcessWebApp();
@@ -326,6 +326,20 @@ public class WebViewActivity extends AppCompatActivity
 		} else {
 			setupWebView();
 		}
+	}
+
+	private void finishRedirectWithoutTransition() {
+		finishAndRemoveTask();
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+			overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0);
+		} else {
+			suppressLegacyPendingTransition();
+		}
+	}
+
+	@SuppressWarnings("deprecation")
+	private void suppressLegacyPendingTransition() {
+		overridePendingTransition(0, 0);
 	}
 
 	private void promptForBiometricUnlock(@NonNull Runnable onUnlocked) {
