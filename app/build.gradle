@@ -238,6 +238,8 @@ dependencies {
     testImplementation libs.androidx.compose.ui.test.junit4
     debugImplementation libs.androidx.compose.ui.test.manifest
 
+    androidTestImplementation platform(libs.androidx.compose.bom)
+    androidTestImplementation libs.androidx.compose.ui.test.junit4
     androidTestImplementation libs.mockito.android
     androidTestImplementation libs.androidx.test.espresso.contrib
     androidTestImplementation libs.androidx.test.espresso.web
