@@ -415,4 +415,47 @@ class ShortcutIconUtilsTest {
         assertEquals(0, updated.intent!!.flags and android.content.Intent.FLAG_ACTIVITY_NO_ANIMATION)
         dm.settings.globalWebApp.isUseContainer = false
     }
+
+    @Test
+    fun testIntentsMatchForLaunchIgnoresOsManagedFlagsAndDetectsRelevantChanges() {
+        val sandboxedApp =
+            WebApp("https://example.com", 42, 0).apply {
+                isUseContainer = true
+                containerId = 4
+            }
+        val expected = WebViewLauncher.createShortcutIntent(sandboxedApp, context)!!
+
+        // OS-added/stripped flags must not trigger redundant updateShortcuts calls.
+        val osNormalized =
+            android.content.Intent(expected).apply {
+                flags =
+                    android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK or
+                    android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+        assertTrue(ShortcutIconUtils.intentsMatchForLaunch(osNormalized, expected))
+
+        val withNewDocument =
+            android.content.Intent(expected).apply {
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
+            }
+        assertFalse(ShortcutIconUtils.intentsMatchForLaunch(withNewDocument, expected))
+
+        val withNoAnimation =
+            android.content.Intent(expected).apply {
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            }
+        assertFalse(ShortcutIconUtils.intentsMatchForLaunch(withNoAnimation, expected))
+
+        val withExcludeFromRecents =
+            android.content.Intent(expected).apply {
+                addFlags(android.content.Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
+            }
+        assertFalse(ShortcutIconUtils.intentsMatchForLaunch(withExcludeFromRecents, expected))
+
+        val withDifferentWebAppId =
+            android.content.Intent(expected).apply {
+                putExtra(Const.INTENT_WEBAPPID, 99)
+            }
+        assertFalse(ShortcutIconUtils.intentsMatchForLaunch(withDifferentWebAppId, expected))
+    }
 }
