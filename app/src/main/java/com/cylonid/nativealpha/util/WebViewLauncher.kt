@@ -937,11 +937,15 @@ object WebViewLauncher {
                 WebViewActivity::class.java
             }
         val intent = Intent(c, webViewClass)
-        intent.addFlags(
-            Intent.FLAG_ACTIVITY_NEW_DOCUMENT or
-                Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                Intent.FLAG_ACTIVITY_NEW_TASK,
-        )
+        if (webapp.isUseContainer) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        } else {
+            intent.addFlags(
+                Intent.FLAG_ACTIVITY_NEW_DOCUMENT or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_NEW_TASK,
+            )
+        }
         if (webapp.isBiometricProtection) {
             intent.addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
         }

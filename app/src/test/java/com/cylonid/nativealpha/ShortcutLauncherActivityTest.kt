@@ -55,8 +55,8 @@ class ShortcutLauncherActivityTest {
         assertNotNull(started)
         assertEquals(WebSandboxActivity3::class.java.name, started!!.component?.className)
         assertEquals(0, started.getIntExtra(Const.INTENT_WEBAPPID, -1))
-        assertTrue((started.flags and Intent.FLAG_ACTIVITY_NEW_DOCUMENT) != 0)
-        assertTrue((started.flags and Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0)
+        assertEquals(0, started.flags and Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
+        assertEquals(0, started.flags and Intent.FLAG_ACTIVITY_SINGLE_TOP)
         assertTrue((started.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
         controller.destroy()
     }

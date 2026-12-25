@@ -114,8 +114,9 @@ class WebViewLauncherTest {
         val intent7 = WebViewLauncher.createWebViewIntent(sandbox7, context)
         assertNotNull(intent7)
         assertEquals(WebSandboxActivity7::class.java.name, intent7!!.component?.className)
-        assertTrue((intent7.flags and Intent.FLAG_ACTIVITY_NEW_DOCUMENT) != 0)
-        assertTrue((intent7.flags and Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0)
+        assertTrue((intent7.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
+        assertEquals(0, intent7.flags and Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
+        assertEquals(0, intent7.flags and Intent.FLAG_ACTIVITY_SINGLE_TOP)
         assertTrue((intent7.flags and Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS) != 0)
 
         val sandbox15 =
@@ -141,8 +142,8 @@ class WebViewLauncherTest {
         assertEquals("nativealpha://webapp/12", sandboxIntent.dataString)
         assertEquals(12, sandboxIntent.getIntExtra(Const.INTENT_WEBAPPID, -1))
         assertTrue((sandboxIntent.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
-        assertTrue((sandboxIntent.flags and Intent.FLAG_ACTIVITY_NEW_DOCUMENT) != 0)
-        assertTrue((sandboxIntent.flags and Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0)
+        assertEquals(0, sandboxIntent.flags and Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
+        assertEquals(0, sandboxIntent.flags and Intent.FLAG_ACTIVITY_SINGLE_TOP)
         assertEquals(0, sandboxIntent.flags and Intent.FLAG_ACTIVITY_NO_ANIMATION)
 
         val standardApp =
@@ -153,6 +154,8 @@ class WebViewLauncherTest {
         val standardIntent = WebViewLauncher.createShortcutIntent(standardApp, context)
         assertNotNull(standardIntent)
         assertEquals(WebViewActivity::class.java.name, standardIntent!!.component?.className)
+        assertTrue((standardIntent.flags and Intent.FLAG_ACTIVITY_NEW_DOCUMENT) != 0)
+        assertTrue((standardIntent.flags and Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0)
         assertEquals(0, standardIntent.flags and Intent.FLAG_ACTIVITY_NO_ANIMATION)
     }
 
@@ -167,15 +170,15 @@ class WebViewLauncherTest {
         assertNotEquals(mainInfo.taskAffinity, webViewInfo.taskAffinity)
 
         val sandboxInfo = pm.getActivityInfo(ComponentName(context, WebSandboxActivity0::class.java), 0)
-        assertEquals(ActivityInfo.DOCUMENT_LAUNCH_INTO_EXISTING, sandboxInfo.documentLaunchMode)
-        assertEquals(ActivityInfo.LAUNCH_SINGLE_TOP, sandboxInfo.launchMode)
+        assertEquals(ActivityInfo.DOCUMENT_LAUNCH_NONE, sandboxInfo.documentLaunchMode)
+        assertEquals(ActivityInfo.LAUNCH_SINGLE_TASK, sandboxInfo.launchMode)
         assertFalse(sandboxInfo.taskAffinity.isNullOrEmpty())
         assertNotEquals(mainInfo.taskAffinity, sandboxInfo.taskAffinity)
         assertNotEquals(webViewInfo.taskAffinity, sandboxInfo.taskAffinity)
 
         val sandbox15Info = pm.getActivityInfo(ComponentName(context, WebSandboxActivity15::class.java), 0)
-        assertEquals(ActivityInfo.DOCUMENT_LAUNCH_INTO_EXISTING, sandbox15Info.documentLaunchMode)
-        assertEquals(ActivityInfo.LAUNCH_SINGLE_TOP, sandbox15Info.launchMode)
+        assertEquals(ActivityInfo.DOCUMENT_LAUNCH_NONE, sandbox15Info.documentLaunchMode)
+        assertEquals(ActivityInfo.LAUNCH_SINGLE_TASK, sandbox15Info.launchMode)
         assertNotEquals(sandboxInfo.taskAffinity, sandbox15Info.taskAffinity)
 
         val trampolineInfo = pm.getActivityInfo(ComponentName(context, ShortcutLauncherActivity::class.java), 0)
