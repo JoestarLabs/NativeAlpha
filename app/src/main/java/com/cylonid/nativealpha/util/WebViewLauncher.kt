@@ -616,10 +616,15 @@ object WebViewLauncher {
         webapp: WebApp,
         liveSlot: Int,
         task: ActivityManager.AppTask,
+        taskInfo: ActivityManager.RecentTaskInfo,
         caller: Context,
         preferActivityLaunch: Boolean,
     ): Boolean {
-        if (preferActivityLaunch && caller is Activity) {
+        val hasChildActivities = taskInfo.numActivities > 1
+        val isLegacyDocumentSandboxTask =
+            webapp.isUseContainer &&
+                ((taskInfo.baseIntent?.flags ?: 0) and Intent.FLAG_ACTIVITY_NEW_DOCUMENT) != 0
+        if (preferActivityLaunch && caller is Activity && !hasChildActivities && !isLegacyDocumentSandboxTask) {
             val targetIntent = createWebViewIntentForSlot(webapp, liveSlot, caller)
             if (targetIntent != null && runCatching { caller.startActivity(targetIntent) }.isSuccess) {
                 return true
@@ -656,7 +661,7 @@ object WebViewLauncher {
                     } else {
                         Const.NO_CONTAINER
                     }
-                if (bringLiveTaskToFront(webapp, liveSlot, task, caller, preferActivityLaunch)) {
+                if (bringLiveTaskToFront(webapp, liveSlot, task, taskInfo, caller, preferActivityLaunch)) {
                     moved = true
                     if (webapp.isUseContainer && liveSlot != Const.NO_CONTAINER) {
                         assignSlotOwner(slotOwners, webapp.ID, liveSlot, pendingUntilElapsedMs = 0L)
@@ -887,7 +892,7 @@ object WebViewLauncher {
                         } else {
                             Const.NO_CONTAINER
                         }
-                    if (bringLiveTaskToFront(webapp, liveSlot, task, activity, preferActivityLaunch = true)) {
+                    if (bringLiveTaskToFront(webapp, liveSlot, task, taskInfo, activity, preferActivityLaunch = true)) {
                         moved = true
                         if (webapp.isUseContainer && liveSlot != Const.NO_CONTAINER) {
                             assignSlotOwner(slotOwners, webapp.ID, liveSlot, pendingUntilElapsedMs = 0L)

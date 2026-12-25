@@ -149,10 +149,10 @@ fun WebAppSettingsScreen(
             currentDraft.containerId = Const.NO_CONTAINER
             dataManager.settings.globalWebApp = currentDraft
             dataManager.settings.isUseBuiltinPdfViewer = currentDraft.isUseBuiltinPdfViewer
-            dataManager.saveGlobalSettings()
             if (currentDraft.isUseContainer) {
                 dataManager.ensureContainerIdsForGlobalSandbox()
             }
+            dataManager.saveGlobalSettings()
             ShortcutIconUtils.syncPinnedShortcutIntents(context, dataManager.activeWebsites)
         } else {
             if (activityManager != null) {

@@ -323,8 +323,8 @@ public class DataManager {
 					&& !SandboxManager.isValidSandboxId(w.getContainerId())) {
 				w.setContainerId(SandboxManager.getInstance().calculateNextFreeContainerId());
 				String storedSuffix = w.getDataDirSuffix();
-				if (storedSuffix == null || storedSuffix.trim().isEmpty()) {
-					w.setDataDirSuffix(SandboxManager.createNewDataDirectorySuffix(w));
+				if (!SandboxManager.isValidDataDirectorySuffix(storedSuffix)) {
+					w.setDataDirSuffix(SandboxManager.createDeterministicDataDirectorySuffix(w));
 				}
 				changed = true;
 			}
@@ -359,6 +359,9 @@ public class DataManager {
 					// (loadAppData, addWebApp, and saveSettings) so a sandbox process never
 					// overwrites newer edits with a stale app list.
 					stored.setContainerId(SandboxManager.getInstance().calculateNextFreeContainerId());
+					if (!SandboxManager.isValidDataDirectorySuffix(stored.getDataDirSuffix())) {
+						stored.setDataDirSuffix(SandboxManager.createDeterministicDataDirectorySuffix(stored));
+					}
 				}
 				WebApp effective = stored.deepCopy();
 				effective.copySettings(settings.getGlobalWebApp());

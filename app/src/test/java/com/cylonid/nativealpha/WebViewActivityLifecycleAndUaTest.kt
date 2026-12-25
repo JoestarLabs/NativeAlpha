@@ -510,6 +510,87 @@ class WebViewActivityLifecycleAndUaTest {
     }
 
     @Test
+    fun testDuplicateLaunchUsesMoveToFrontWhenLiveTaskHasChildActivities() {
+        val dm = DataManager.getInstance()
+        val app =
+            WebApp("https://example.org", 1, 1).apply {
+                title = "Picker App"
+                isOverrideGlobalSettings = true
+                isUseContainer = true
+                containerId = 2
+            }
+        dm.websites.add(app)
+        dm.saveWebAppData()
+
+        val am = context.getSystemService(ActivityManager::class.java)!!
+        val shadowAm = Shadows.shadowOf(am)
+        val liveTaskWithChild = Shadow.newInstanceOf(ActivityManager.AppTask::class.java)
+        val shadowLive = Shadow.extract<ShadowLauncherTestAppTask>(liveTaskWithChild)
+        shadowLive.taskInfoValue =
+            ActivityManager.RecentTaskInfo().apply {
+                taskId = 889
+                numActivities = 2
+                baseIntent = WebViewLauncher.createWebViewIntentForSlot(app, 8, context)!!
+            }
+        shadowAm.setAppTasks(listOf(liveTaskWithChild))
+
+        val staleSlotIntent =
+            Intent(context, WebSandboxActivity2::class.java).apply {
+                putExtra(Const.INTENT_WEBAPPID, 1)
+            }
+        val controller = Robolectric.buildActivity(WebSandboxActivity2::class.java, staleSlotIntent).create()
+        val activity = controller.get()
+
+        assertTrue(activity.isFinishing)
+        assertNull(activity.webView)
+        assertTrue(shadowLive.movedToFront)
+        assertNull(Shadows.shadowOf(activity).nextStartedActivity)
+        controller.destroy()
+    }
+
+    @Test
+    fun testDuplicateLaunchUsesMoveToFrontForLegacyNewDocumentSandboxTask() {
+        val dm = DataManager.getInstance()
+        val app =
+            WebApp("https://legacy.example", 1, 1).apply {
+                title = "Legacy Sandbox"
+                isOverrideGlobalSettings = true
+                isUseContainer = true
+                containerId = 2
+            }
+        dm.websites.add(app)
+        dm.saveWebAppData()
+
+        val am = context.getSystemService(ActivityManager::class.java)!!
+        val shadowAm = Shadows.shadowOf(am)
+        val legacyDocTask = Shadow.newInstanceOf(ActivityManager.AppTask::class.java)
+        val shadowLegacy = Shadow.extract<ShadowLauncherTestAppTask>(legacyDocTask)
+        shadowLegacy.taskInfoValue =
+            ActivityManager.RecentTaskInfo().apply {
+                taskId = 890
+                numActivities = 1
+                baseIntent =
+                    WebViewLauncher.createWebViewIntentForSlot(app, 8, context)!!.apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
+                    }
+            }
+        shadowAm.setAppTasks(listOf(legacyDocTask))
+
+        val staleSlotIntent =
+            Intent(context, WebSandboxActivity2::class.java).apply {
+                putExtra(Const.INTENT_WEBAPPID, 1)
+            }
+        val controller = Robolectric.buildActivity(WebSandboxActivity2::class.java, staleSlotIntent).create()
+        val activity = controller.get()
+
+        assertTrue(activity.isFinishing)
+        assertNull(activity.webView)
+        assertTrue(shadowLegacy.movedToFront)
+        assertNull(Shadows.shadowOf(activity).nextStartedActivity)
+        controller.destroy()
+    }
+
+    @Test
     fun testBusySandboxRelocatesCollidingWebAppToFreeSlotWithoutKillingProcess() {
         val dm = DataManager.getInstance()
         val linkedin =
