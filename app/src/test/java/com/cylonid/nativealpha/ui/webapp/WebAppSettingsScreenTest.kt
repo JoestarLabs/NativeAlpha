@@ -329,4 +329,75 @@ class WebAppSettingsScreenTest {
         val suffix = viewModel.draftWebApp?.dataDirSuffix
         assertEquals(true, suffix?.startsWith("webapp_0_"))
     }
+
+    @Test
+    fun testCopyWebAppDebugInfoWorksWithoutOverrideAndOmitsPii() {
+        val dm = DataManager.getInstance()
+        dm.websites[0].apply {
+            baseUrl = "https://private-app.example/secret"
+            title = "Secret Title"
+            isOverrideGlobalSettings = false
+        }
+        dm.saveWebAppData()
+
+        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("clear", ""))
+
+        composeTestRule.setContent {
+            NativeAlphaTheme {
+                WebAppSettingsScreen(
+                    webappId = testWebAppId,
+                    onNavigateBack = {},
+                )
+            }
+        }
+
+        val copyTitle = context.getString(R.string.copy_web_app_debug_info)
+        val node = composeTestRule.onNodeWithText(copyTitle).performScrollTo()
+        node.assertIsDisplayed()
+        node.assertIsEnabled()
+        node.performClick()
+
+        composeTestRule.waitUntil(timeoutMillis = 5000) {
+            val text =
+                clipboard
+                    ?.primaryClip
+                    ?.getItemAt(0)
+                    ?.text
+                    ?.toString()
+                    .orEmpty()
+            text.contains("<details>")
+        }
+
+        val copied =
+            clipboard
+                ?.primaryClip
+                ?.getItemAt(0)
+                ?.text
+                ?.toString()
+                .orEmpty()
+        org.junit.Assert.assertTrue(copied.contains("Native Alpha Web App Debug Info"))
+        org.junit.Assert.assertTrue(copied.contains("Inheriting Global Web App Settings"))
+        org.junit.Assert.assertFalse(copied.contains("private-app.example"))
+        org.junit.Assert.assertFalse(copied.contains("Secret Title"))
+    }
+
+    @Test
+    fun testCopyGlobalWebAppDebugInfoIsDisplayed() {
+        val globalId =
+            DataManager
+                .getInstance()
+                .settings.globalWebApp.ID
+        composeTestRule.setContent {
+            NativeAlphaTheme {
+                WebAppSettingsScreen(
+                    webappId = globalId,
+                    onNavigateBack = {},
+                )
+            }
+        }
+
+        val copyGlobalTitle = context.getString(R.string.copy_global_web_app_debug_info)
+        composeTestRule.onNodeWithText(copyGlobalTitle).performScrollTo().assertIsDisplayed()
+    }
 }

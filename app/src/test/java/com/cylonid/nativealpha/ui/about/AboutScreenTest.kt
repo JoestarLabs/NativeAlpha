@@ -59,10 +59,12 @@ class AboutScreenTest {
                 .text
                 .toString()
         assertNotNull(clipText)
-        assertTrue(clipText.contains("App: Native Alpha"))
-        assertTrue(clipText.contains("Android:"))
-        assertTrue(clipText.contains("Device:"))
-        assertTrue(clipText.contains("WebApps:"))
+        assertTrue(clipText.startsWith("<details>\n<summary>Native Alpha Debug Info"))
+        assertTrue(clipText.endsWith("</details>"))
+        assertTrue(clipText.contains("- **App:** Native Alpha"))
+        assertTrue(clipText.contains("- **Android:**"))
+        assertTrue(clipText.contains("- **Device:**"))
+        assertTrue(clipText.contains("- **WebApps:**"))
 
         composeTestRule.onNodeWithText(copiedMessage).assertIsDisplayed()
     }
