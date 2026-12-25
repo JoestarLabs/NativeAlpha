@@ -1,5 +1,6 @@
 package com.cylonid.nativealpha.model
 
+import com.cylonid.nativealpha.util.Const
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -155,7 +156,7 @@ class SandboxManagerTest {
     }
 
     @Test
-    fun testDeduplicatePreservesContainerIdsWhenLegacyEightSlotsAreFull() {
+    fun testDeduplicateReassignsBeyondLegacyEightSlotsWhilePreservingDataDirSuffix() {
         val websites =
             (0 until 8)
                 .map { i ->
@@ -171,8 +172,57 @@ class SandboxManagerTest {
             }
         websites.add(ninth)
 
-        assertFalse(sandboxManager.deduplicateAssignedContainers(websites))
-        assertEquals(2, ninth.containerId)
+        assertTrue(sandboxManager.deduplicateAssignedContainers(websites))
+        assertEquals(8, ninth.containerId)
+        assertEquals("2ifixitexample_9", ninth.dataDirSuffix)
+        assertEquals("2ifixitexample_9", SandboxManager.getDataDirectorySuffix(ninth))
+        // Existing non-colliding apps also have their legacy suffix frozen.
+        assertEquals("2app2example_2", websites[2].dataDirSuffix)
+        assertEquals("2app2example_2", SandboxManager.getDataDirectorySuffix(websites[2]))
+    }
+
+    @Test
+    fun testDeduplicateHandlesGlobalSandboxAppsAndPreservesLegacySuffixes() {
+        val websites =
+            listOf(
+                WebApp("https://first.example", 0, 0).apply {
+                    isOverrideGlobalSettings = false
+                    isUseContainer = false
+                    containerId = 3
+                },
+                WebApp("https://second.example", 1, 1).apply {
+                    isOverrideGlobalSettings = false
+                    isUseContainer = false
+                    containerId = 3
+                },
+            )
+
+        assertTrue(sandboxManager.deduplicateAssignedContainers(websites, true))
+        assertEquals(3, websites[0].containerId)
+        assertEquals("3firstexample_0", SandboxManager.getDataDirectorySuffix(websites[0]))
+        assertEquals(0, websites[1].containerId)
+        assertEquals("3secondexample_1", SandboxManager.getDataDirectorySuffix(websites[1]))
+    }
+
+    @Test
+    fun testDeepCopyPreservesDataDirSuffixAndCopySettingsDoesNotOverwriteIt() {
+        val original =
+            WebApp("https://app.example", 4, 0).apply {
+                isUseContainer = true
+                containerId = 5
+                dataDirSuffix = "webapp_4"
+            }
+        val copied = original.deepCopy()
+        assertEquals("webapp_4", copied.dataDirSuffix)
+
+        val globalTemplate =
+            WebApp("https://global.example", Int.MAX_VALUE, 0).apply {
+                isUseContainer = true
+                containerId = Const.NO_CONTAINER
+                dataDirSuffix = "should_not_copy"
+            }
+        copied.copySettings(globalTemplate)
+        assertEquals("webapp_4", copied.dataDirSuffix)
     }
 
     @Test

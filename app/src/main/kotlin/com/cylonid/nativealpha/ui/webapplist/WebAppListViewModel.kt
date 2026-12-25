@@ -191,6 +191,11 @@ class WebAppListViewModel(
                 com.cylonid.nativealpha.model.SandboxManager
                     .getInstance()
                     .calculateNextFreeContainerId()
+            if (newSite.dataDirSuffix.isNullOrBlank()) {
+                newSite.dataDirSuffix =
+                    com.cylonid.nativealpha.model.SandboxManager
+                        .createNewDataDirectorySuffix(newSite)
+            }
         }
         dataManager.addWebsite(newSite)
 

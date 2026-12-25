@@ -9,7 +9,6 @@ public class SandboxManager {
 
 	private static SandboxManager instance = null;
 	public static final int NUM_OF_SANDBOXES = 16;
-	private static final int LEGACY_NUM_OF_SANDBOXES = 8;
 	private final Sandbox[] sandboxes = new Sandbox[NUM_OF_SANDBOXES];
 	private int next_container;
 	private int currentProcessWebAppId = -1;
@@ -29,7 +28,16 @@ public class SandboxManager {
 
 	@NonNull
 	public static String getDataDirectorySuffix(@NonNull WebApp webapp) {
+		String stored = webapp.getDataDirSuffix();
+		if (stored != null && !stored.trim().isEmpty()) {
+			return stored;
+		}
 		return webapp.getContainerId() + webapp.getAlphanumericBaseUrl() + "_" + webapp.getID();
+	}
+
+	@NonNull
+	public static String createNewDataDirectorySuffix(@NonNull WebApp webapp) {
+		return "webapp_" + webapp.getID();
 	}
 
 	public int calculateNextFreeContainerId() {
@@ -57,23 +65,35 @@ public class SandboxManager {
 	}
 
 	public boolean deduplicateAssignedContainers(java.util.List<WebApp> websites) {
+		return deduplicateAssignedContainers(websites, false);
+	}
+
+	public boolean deduplicateAssignedContainers(java.util.List<WebApp> websites, boolean globalSandboxEnabled) {
 		if (websites == null || websites.isEmpty()) {
 			return false;
 		}
-		// Keep legacy deduplication bounded to the original 0..7 range so existing
-		// users with >8 sandboxed PWAs do not have containerId mutated on upgrade
-		// (which would change their WebView data directory suffix and drop cookies).
-		// Runtime slot collisions across all 16 sandboxes are handled dynamically by
-		// WebViewLauncher.
-		boolean[] used = new boolean[LEGACY_NUM_OF_SANDBOXES];
+		// First freeze each app's current data directory suffix before changing any
+		// containerId, so deduplicating across all 16 sandbox slots never drops
+		// existing WebView cookies or sessions.
+		boolean[] used = new boolean[NUM_OF_SANDBOXES];
 		java.util.List<WebApp> duplicates = new java.util.ArrayList<>();
+		boolean changed = false;
 		for (WebApp w : websites) {
-			if (w == null || !w.isActiveEntry() || !w.isUseContainer()) {
+			if (w == null || !w.isActiveEntry()) {
+				continue;
+			}
+			boolean isSandboxed = w.isOverrideGlobalSettings() ? w.isUseContainer() : globalSandboxEnabled;
+			if (!isSandboxed) {
 				continue;
 			}
 			int id = w.getContainerId();
-			if (id < 0 || id >= LEGACY_NUM_OF_SANDBOXES) {
+			if (!isValidSandboxId(id)) {
 				continue;
+			}
+			String storedSuffix = w.getDataDirSuffix();
+			if (storedSuffix == null || storedSuffix.trim().isEmpty()) {
+				w.setDataDirSuffix(getDataDirectorySuffix(w));
+				changed = true;
 			}
 			if (used[id]) {
 				duplicates.add(w);
@@ -81,9 +101,8 @@ public class SandboxManager {
 				used[id] = true;
 			}
 		}
-		boolean changed = false;
 		for (WebApp dup : duplicates) {
-			for (int candidate = 0; candidate < LEGACY_NUM_OF_SANDBOXES; candidate++) {
+			for (int candidate = 0; candidate < NUM_OF_SANDBOXES; candidate++) {
 				if (!used[candidate]) {
 					dup.setContainerId(candidate);
 					used[candidate] = true;

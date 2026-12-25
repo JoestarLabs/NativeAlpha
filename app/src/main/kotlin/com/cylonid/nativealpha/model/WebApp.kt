@@ -43,6 +43,7 @@ data class WebApp(
     var isSafeBrowsing = false
     var isBlockThirdPartyRequests = false
     var containerId: Int = Const.NO_CONTAINER
+    var dataDirSuffix: String? = null
     var isUseContainer = false
     var isDrmAllowed = false
     var isShowFullscreen = false
@@ -74,6 +75,7 @@ data class WebApp(
         title = other.title
         isOverrideGlobalSettings = other.isOverrideGlobalSettings
         containerId = other.containerId
+        dataDirSuffix = other.dataDirSuffix
         isUseContainer = other.isUseContainer
         isActiveEntry = other.isActiveEntry
         order = other.order
