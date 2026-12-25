@@ -155,4 +155,119 @@ class WebViewActivityMenuTest {
         assertEquals(originalMode, wv.settings.cacheMode)
         org.junit.Assert.assertFalse(restoreField.getBoolean(activity))
     }
+
+    @Test
+    fun testForceClearCacheIgnoresFragmentNavigationAndRestoresOnProgressComplete() {
+        val intent =
+            Intent(context, WebViewActivity::class.java).apply {
+                putExtra(Const.INTENT_WEBAPPID, testWebAppId)
+            }
+        val controller = Robolectric.buildActivity(WebViewActivity::class.java, intent)
+        val activity =
+            controller
+                .create()
+                .start()
+                .resume()
+                .get()
+        val listener = activity as WebViewMenuListener
+
+        val wvField = WebViewActivity::class.java.getDeclaredField("wv")
+        wvField.isAccessible = true
+        val wv = wvField.get(activity) as android.webkit.WebView
+
+        val restoreField = WebViewActivity::class.java.getDeclaredField("restoreCacheModeAfterReload")
+        restoreField.isAccessible = true
+
+        val originalMode = android.webkit.WebSettings.LOAD_CACHE_ELSE_NETWORK
+        wv.settings.cacheMode = originalMode
+        wv.loadUrl("https://example.com/page")
+
+        listener.onForceClearCache()
+        assertEquals(android.webkit.WebSettings.LOAD_NO_CACHE, wv.settings.cacheMode)
+        assertTrue(restoreField.getBoolean(activity))
+
+        // Fragment-only onPageFinished must not end the forced reload override early
+        wv.webViewClient.onPageFinished(wv, "https://example.com/page#section")
+        assertEquals(android.webkit.WebSettings.LOAD_NO_CACHE, wv.settings.cacheMode)
+        assertTrue(restoreField.getBoolean(activity))
+
+        // Progress reaching 100 restores the original cacheMode
+        val chromeClient = wv.webChromeClient
+        assertNotNull(chromeClient)
+        chromeClient!!.onProgressChanged(wv, 100)
+        assertEquals(originalMode, wv.settings.cacheMode)
+        org.junit.Assert.assertFalse(restoreField.getBoolean(activity))
+    }
+
+    @Test
+    fun testForceClearCacheRestoresOnFormResubmission() {
+        val intent =
+            Intent(context, WebViewActivity::class.java).apply {
+                putExtra(Const.INTENT_WEBAPPID, testWebAppId)
+            }
+        val controller = Robolectric.buildActivity(WebViewActivity::class.java, intent)
+        val activity =
+            controller
+                .create()
+                .start()
+                .resume()
+                .get()
+        val listener = activity as WebViewMenuListener
+
+        val wvField = WebViewActivity::class.java.getDeclaredField("wv")
+        wvField.isAccessible = true
+        val wv = wvField.get(activity) as android.webkit.WebView
+
+        val restoreField = WebViewActivity::class.java.getDeclaredField("restoreCacheModeAfterReload")
+        restoreField.isAccessible = true
+
+        val originalMode = android.webkit.WebSettings.LOAD_CACHE_ELSE_NETWORK
+        wv.settings.cacheMode = originalMode
+
+        listener.onForceClearCache()
+        assertEquals(android.webkit.WebSettings.LOAD_NO_CACHE, wv.settings.cacheMode)
+        assertTrue(restoreField.getBoolean(activity))
+
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        val dontResend = android.os.Message.obtain(handler)
+        val resend = android.os.Message.obtain(handler)
+        wv.webViewClient.onFormResubmission(wv, dontResend, resend)
+
+        assertEquals(originalMode, wv.settings.cacheMode)
+        org.junit.Assert.assertFalse(restoreField.getBoolean(activity))
+    }
+
+    @Test
+    fun testOrdinaryReloadRestoresPendingForceClearCacheMode() {
+        val intent =
+            Intent(context, WebViewActivity::class.java).apply {
+                putExtra(Const.INTENT_WEBAPPID, testWebAppId)
+            }
+        val controller = Robolectric.buildActivity(WebViewActivity::class.java, intent)
+        val activity =
+            controller
+                .create()
+                .start()
+                .resume()
+                .get()
+        val listener = activity as WebViewMenuListener
+
+        val wvField = WebViewActivity::class.java.getDeclaredField("wv")
+        wvField.isAccessible = true
+        val wv = wvField.get(activity) as android.webkit.WebView
+
+        val restoreField = WebViewActivity::class.java.getDeclaredField("restoreCacheModeAfterReload")
+        restoreField.isAccessible = true
+
+        val originalMode = android.webkit.WebSettings.LOAD_CACHE_ELSE_NETWORK
+        wv.settings.cacheMode = originalMode
+
+        listener.onForceClearCache()
+        assertEquals(android.webkit.WebSettings.LOAD_NO_CACHE, wv.settings.cacheMode)
+        assertTrue(restoreField.getBoolean(activity))
+
+        listener.onReload()
+        assertEquals(originalMode, wv.settings.cacheMode)
+        org.junit.Assert.assertFalse(restoreField.getBoolean(activity))
+    }
 }

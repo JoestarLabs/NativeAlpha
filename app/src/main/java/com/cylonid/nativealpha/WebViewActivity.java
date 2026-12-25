@@ -19,6 +19,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Message;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
@@ -120,6 +121,8 @@ public class WebViewActivity extends AppCompatActivity
 	private boolean currently_reloading = true;
 	private boolean restoreCacheModeAfterReload = false;
 	private int savedCacheMode = WebSettings.LOAD_DEFAULT;
+	@Nullable
+	private String forceClearReloadUrl = null;
 	private GeolocationPermissions.Callback mGeoPermissionRequestCallback = null;
 	private String mGeoPermissionRequestOrigin = null;
 	private PermissionRequest pendingWebPermissionRequest = null;
@@ -555,6 +558,7 @@ public class WebViewActivity extends AppCompatActivity
 								&& Math.abs(startY - stopY) > SWIPE_THRESHOLD) {
 							if (stopY > startY) {
 								currently_reloading = true;
+								restoreCacheModeIfNeeded(wv);
 								wv.reload();
 							}
 							return true;
@@ -615,8 +619,28 @@ public class WebViewActivity extends AppCompatActivity
 		}
 	}
 
+	private void restoreCacheModeIfNeeded(@Nullable WebView view) {
+		if (restoreCacheModeAfterReload && view != null) {
+			view.getSettings().setCacheMode(savedCacheMode);
+			restoreCacheModeAfterReload = false;
+			forceClearReloadUrl = null;
+		}
+	}
+
+	private static boolean isFragmentNavigationForReload(@Nullable String reloadUrl, @Nullable String finishedUrl) {
+		if (reloadUrl == null || finishedUrl == null || reloadUrl.equals(finishedUrl)) {
+			return false;
+		}
+		int reloadHash = reloadUrl.indexOf('#');
+		int finishedHash = finishedUrl.indexOf('#');
+		String reloadBase = reloadHash >= 0 ? reloadUrl.substring(0, reloadHash) : reloadUrl;
+		String finishedBase = finishedHash >= 0 ? finishedUrl.substring(0, finishedHash) : finishedUrl;
+		return reloadBase.equals(finishedBase);
+	}
+
 	@Override
 	public void onReload() {
+		restoreCacheModeIfNeeded(wv);
 		wv.reload();
 	}
 
@@ -630,6 +654,7 @@ public class WebViewActivity extends AppCompatActivity
 			savedCacheMode = settings.getCacheMode();
 			restoreCacheModeAfterReload = true;
 		}
+		forceClearReloadUrl = wv.getUrl();
 		settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
 		wv.clearCache(true);
 		wv.reload();
@@ -1113,6 +1138,7 @@ public class WebViewActivity extends AppCompatActivity
 		reload_handler.postDelayed(() -> {
 			currently_reloading = true;
 			if (wv != null) {
+				restoreCacheModeIfNeeded(wv);
 				wv.reload();
 			}
 			reload();
@@ -1278,6 +1304,7 @@ public class WebViewActivity extends AppCompatActivity
 		webapp.setOverrideGlobalSettings(true);
 		successCallback.execute();
 		DataManager.getInstance().replaceWebApp(webapp);
+		restoreCacheModeIfNeeded(wv);
 		wv.reload();
 	}
 
@@ -1648,6 +1675,9 @@ public class WebViewActivity extends AppCompatActivity
 		}
 
 		public void onProgressChanged(WebView view, int progress) {
+			if (progress == 100) {
+				restoreCacheModeIfNeeded(view);
+			}
 
 			if (DataManager.getInstance().getSettings().isShowProgressbar() || currently_reloading) {
 				if (progressBar.getVisibility() == ProgressBar.GONE && progress < 100) {
@@ -1709,10 +1739,15 @@ public class WebViewActivity extends AppCompatActivity
 		}
 
 		@Override
+		public void onFormResubmission(WebView view, Message dontResend, Message resend) {
+			restoreCacheModeIfNeeded(view);
+			super.onFormResubmission(view, dontResend, resend);
+		}
+
+		@Override
 		public void onPageFinished(WebView view, String url) {
-			if (restoreCacheModeAfterReload && view != null) {
-				view.getSettings().setCacheMode(savedCacheMode);
-				restoreCacheModeAfterReload = false;
+			if (restoreCacheModeAfterReload && !isFragmentNavigationForReload(forceClearReloadUrl, url)) {
+				restoreCacheModeIfNeeded(view);
 			}
 			if ("about:blank".equals(url) && wv != null) {
 				String langExtension = LocaleUtils.getFileEnding();
