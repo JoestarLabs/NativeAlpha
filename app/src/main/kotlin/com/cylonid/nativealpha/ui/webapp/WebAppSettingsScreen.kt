@@ -5,6 +5,8 @@ import android.app.ActivityManager
 import android.app.TimePickerDialog
 import android.content.Context
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -50,10 +52,12 @@ import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.ZoomIn
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -64,17 +68,21 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -91,6 +99,7 @@ import com.cylonid.nativealpha.ShortcutDialogFragment
 import com.cylonid.nativealpha.helper.BiometricPromptHelper
 import com.cylonid.nativealpha.model.DataManager
 import com.cylonid.nativealpha.model.SandboxManager
+import com.cylonid.nativealpha.model.ScreenOrientation
 import com.cylonid.nativealpha.model.WebApp
 import com.cylonid.nativealpha.ui.components.RoundedCardContainer
 import com.cylonid.nativealpha.ui.components.SettingsActionItem
@@ -237,6 +246,7 @@ fun WebAppSettingsScreen(
     }
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    var showOrientationDialog by remember { mutableStateOf(false) }
 
     val screenTitle =
         if (isGlobalWebApp) {
@@ -690,6 +700,22 @@ fun WebAppSettingsScreen(
                         updateWebApp { isKeepAwake = isChecked }
                     },
                 )
+
+                val currentOrientation = ScreenOrientation.fromId(webapp.screenOrientation)
+                val currentOrientationLabel =
+                    when (currentOrientation) {
+                        ScreenOrientation.SYSTEM -> stringResource(R.string.screen_orientation_system)
+                        ScreenOrientation.PORTRAIT -> stringResource(R.string.screen_orientation_portrait)
+                        ScreenOrientation.LANDSCAPE -> stringResource(R.string.screen_orientation_landscape)
+                    }
+
+                SettingsActionItem(
+                    title = stringResource(R.string.screen_orientation),
+                    description = currentOrientationLabel,
+                    icon = Icons.Rounded.ScreenRotation,
+                    enabled = isSettingsEnabled,
+                    onClick = { showOrientationDialog = true },
+                )
             }
 
             Spacer(Modifier.height(16.dp))
@@ -868,5 +894,68 @@ fun WebAppSettingsScreen(
 
             Spacer(Modifier.height(32.dp))
         }
+    }
+
+    if (showOrientationDialog && isSettingsEnabled) {
+        val currentOrientation = ScreenOrientation.fromId(webapp.screenOrientation)
+        AlertDialog(
+            onDismissRequest = { showOrientationDialog = false },
+            title = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = stringResource(R.string.screen_orientation),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = stringResource(R.string.screen_orientation_summary),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ScreenOrientation.entries.forEach { option ->
+                        val isSelected = option == currentOrientation
+                        val label =
+                            when (option) {
+                                ScreenOrientation.SYSTEM -> stringResource(R.string.screen_orientation_system)
+                                ScreenOrientation.PORTRAIT -> stringResource(R.string.screen_orientation_portrait)
+                                ScreenOrientation.LANDSCAPE -> stringResource(R.string.screen_orientation_landscape)
+                            }
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        updateWebApp { screenOrientation = option.id }
+                                        showOrientationDialog = false
+                                    }.padding(horizontal = 8.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = isSelected,
+                                onClick = {
+                                    updateWebApp { screenOrientation = option.id }
+                                    showOrientationDialog = false
+                                },
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showOrientationDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
     }
 }

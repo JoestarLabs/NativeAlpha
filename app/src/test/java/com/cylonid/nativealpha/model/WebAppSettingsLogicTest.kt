@@ -16,6 +16,11 @@ class WebAppSettingsLogicTest {
         assertFalse("Desktop site should be disabled by default", webApp.isRequestDesktop)
         assertFalse("Zooming should be disabled by default", webApp.isEnableZooming)
         assertTrue("Built-in PDF viewer should be enabled by default", webApp.isUseBuiltinPdfViewer)
+        assertEquals(
+            "Screen orientation should default to SYSTEM",
+            ScreenOrientation.SYSTEM.id,
+            webApp.screenOrientation,
+        )
     }
 
     @Test
@@ -102,6 +107,7 @@ class WebAppSettingsLogicTest {
                 userAgent = "CustomUA/1.0"
                 isIgnoreSslErrors = true
                 isUseBuiltinPdfViewer = false
+                screenOrientation = ScreenOrientation.LANDSCAPE.id
             }
 
         val copied = WebApp(original)
@@ -110,6 +116,7 @@ class WebAppSettingsLogicTest {
         assertFalse(copied.isOverrideGlobalSettings)
         assertFalse(copied.isAllowJs)
         assertFalse(copied.isUseBuiltinPdfViewer)
+        assertEquals(ScreenOrientation.LANDSCAPE.id, copied.screenOrientation)
         assertTrue(copied.isClearCache)
         assertTrue(copied.isForceDarkMode)
         assertTrue(copied.isUseTimespanDarkMode)

@@ -96,6 +96,11 @@
     <string name="icon_not_found">Icon could not be loaded.</string>
     <string name="privacy_policy">Privacy Policy</string>
     <string name="keep_screen_awake">Keep screen awake</string>
+    <string name="screen_orientation">Screen orientation</string>
+    <string name="screen_orientation_summary">Lock the display orientation for this web app</string>
+    <string name="screen_orientation_system">System default</string>
+    <string name="screen_orientation_portrait">Portrait</string>
+    <string name="screen_orientation_landscape">Landscape</string>
     <string name="dialog_permission_camera_title">Camera Access</string>
     <string name="dialog_permission_camera_txt">Do you want to grant this Web App access to your camera? You can revoke this decision any time in the Web App Settings menu.</string>
     <string name="allow_camera_access">Allow camera access</string>

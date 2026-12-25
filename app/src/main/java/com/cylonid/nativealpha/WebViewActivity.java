@@ -8,6 +8,7 @@ import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -71,6 +72,7 @@ import com.cylonid.nativealpha.helper.BiometricPromptHelper;
 import com.cylonid.nativealpha.model.AdblockConfig;
 import com.cylonid.nativealpha.model.DataManager;
 import com.cylonid.nativealpha.model.SandboxManager;
+import com.cylonid.nativealpha.model.ScreenOrientation;
 import com.cylonid.nativealpha.model.WebApp;
 import com.cylonid.nativealpha.model.WebAppDataProvider;
 import com.cylonid.nativealpha.util.Const;
@@ -403,6 +405,7 @@ public class WebViewActivity extends AppCompatActivity
 		if (webapp.isKeepAwake()) {
 			getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 		}
+		applyScreenOrientation();
 
 		String url = webapp.getBaseUrl();
 
@@ -810,6 +813,20 @@ public class WebViewActivity extends AppCompatActivity
 		}
 	}
 
+	private int getConfiguredScreenOrientation() {
+		if (webapp == null) {
+			return ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+		}
+		return ScreenOrientation.fromId(webapp.getScreenOrientation()).getActivityInfoOrientation();
+	}
+
+	private void applyScreenOrientation() {
+		int desired = getConfiguredScreenOrientation();
+		if (getRequestedOrientation() != desired) {
+			setRequestedOrientation(desired);
+		}
+	}
+
 	@Override
 	protected void onResume() {
 		super.onResume();
@@ -860,6 +877,11 @@ public class WebViewActivity extends AppCompatActivity
 		if (wv == null || webapp == null) {
 			return;
 		}
+		WebApp latestWebApp = DataManager.getInstance().getWebApp(webappID);
+		if (latestWebApp != null) {
+			webapp.setScreenOrientation(latestWebApp.getScreenOrientation());
+		}
+		applyScreenOrientation();
 
 		// Refresh task description on every resume — covers re-entry from back stack
 		// or system-restored tasks where the system may have reverted to the manifest
@@ -1541,7 +1563,7 @@ public class WebViewActivity extends AppCompatActivity
 	private class CustomWebChromeClient extends android.webkit.WebChromeClient {
 		private View mCustomView;
 		private WebChromeClient.CustomViewCallback mCustomViewCallback;
-		private int mOriginalOrientation;
+		private int mOriginalOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
 
 		private void handleGeoPermissionDialog() {
 			boolean androidPermissionsMissing = !EasyPermissions.hasPermissions(WebViewActivity.this,
@@ -1638,7 +1660,11 @@ public class WebViewActivity extends AppCompatActivity
 				((FrameLayout) getWindow().getDecorView()).removeView(this.mCustomView);
 				this.mCustomView = null;
 			}
-			setRequestedOrientation(this.mOriginalOrientation);
+			if (webapp != null) {
+				applyScreenOrientation();
+			} else {
+				setRequestedOrientation(this.mOriginalOrientation);
+			}
 			if (this.mCustomViewCallback != null) {
 				this.mCustomViewCallback.onCustomViewHidden();
 				this.mCustomViewCallback = null;

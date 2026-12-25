@@ -94,6 +94,11 @@
     <string name="icon_not_found">No se ha podido cargar el icono.</string>
     <string name="privacy_policy">Política de privacidad</string>
     <string name="keep_screen_awake">Mantener la pantalla despierta</string>
+    <string name="screen_orientation">Orientación de pantalla</string>
+    <string name="screen_orientation_summary">Fijar la orientación de pantalla para esta aplicación web</string>
+    <string name="screen_orientation_system">Predeterminado del sistema</string>
+    <string name="screen_orientation_portrait">Vertical</string>
+    <string name="screen_orientation_landscape">Horizontal</string>
     <string name="dialog_permission_camera_title">Acceso a la cámara</string>
     <string name="dialog_permission_camera_txt">¿Desea conceder a esta Aplicación Web acceso a su cámara? Puedes revocar esta decisión en cualquier momento en el menú de configuración de la Aplicación Web.</string>
     <string name="allow_camera_access">Permitir el acceso a la cámara</string>
