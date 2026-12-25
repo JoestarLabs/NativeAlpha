@@ -411,15 +411,23 @@ object ShortcutIconUtils {
         }
     }
 
+    private const val RELEVANT_LAUNCH_FLAGS_MASK =
+        Intent.FLAG_ACTIVITY_NEW_DOCUMENT or
+            Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS or
+            Intent.FLAG_ACTIVITY_NO_ANIMATION
+
     internal fun intentsMatchForLaunch(
         existing: Intent?,
         expected: Intent,
     ): Boolean {
         if (existing == null) return false
+        val existingWebAppId = existing.getIntExtra(Const.INTENT_WEBAPPID, -1)
+        val expectedWebAppId = expected.getIntExtra(Const.INTENT_WEBAPPID, -1)
         return existing.component == expected.component &&
             existing.action == expected.action &&
             existing.data == expected.data &&
-            existing.flags == expected.flags
+            existingWebAppId == expectedWebAppId &&
+            (existing.flags and RELEVANT_LAUNCH_FLAGS_MASK) == (expected.flags and RELEVANT_LAUNCH_FLAGS_MASK)
     }
 
     @JvmStatic

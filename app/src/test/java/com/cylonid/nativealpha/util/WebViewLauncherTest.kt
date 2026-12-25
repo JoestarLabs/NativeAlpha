@@ -160,6 +160,40 @@ class WebViewLauncherTest {
     }
 
     @Test
+    fun testCreateShortcutIntentUsesActiveOrPersistedDynamicSlot() {
+        val app =
+            WebApp("https://linkedin.com", 21, 0).apply {
+                isUseContainer = true
+                containerId = 2
+            }
+        WebViewLauncher.recordLiveSandboxSlot(context, 8, app.ID)
+        WebViewLauncher.clearSlotCache(clearPersisted = false)
+
+        val persistedIntent = WebViewLauncher.createShortcutIntent(app, context)
+        assertNotNull(persistedIntent)
+        assertEquals(WebSandboxActivity8::class.java.name, persistedIntent!!.component?.className)
+        assertEquals(0, persistedIntent.flags and Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
+
+        // Live task in another dynamic slot takes precedence over persisted file when cache is empty.
+        WebViewLauncher.clearSlotCache(clearPersisted = true)
+        val am = context.getSystemService(ActivityManager::class.java)!!
+        val shadowAm = Shadows.shadowOf(am)
+        val liveTask = Shadow.newInstanceOf(ActivityManager.AppTask::class.java)
+        val shadowTask = Shadow.extract<ShadowLauncherTestAppTask>(liveTask)
+        shadowTask.taskInfoValue =
+            ActivityManager.RecentTaskInfo().apply {
+                taskId = 808
+                numActivities = 1
+                baseIntent = WebViewLauncher.createWebViewIntentForSlot(app, 15, context)!!
+            }
+        shadowAm.setAppTasks(listOf(liveTask))
+
+        val liveIntent = WebViewLauncher.createShortcutIntent(app, context)
+        assertNotNull(liveIntent)
+        assertEquals(WebSandboxActivity15::class.java.name, liveIntent!!.component?.className)
+    }
+
+    @Test
     fun testManifestIsolatesWebViewDocumentTasksFromMainActivity() {
         val pm = context.packageManager
         val mainInfo = pm.getActivityInfo(ComponentName(context, MainActivity::class.java), 0)

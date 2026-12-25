@@ -897,11 +897,65 @@ object WebViewLauncher {
         return true
     }
 
+    internal fun resolveShortcutSandboxSlot(
+        webapp: WebApp,
+        c: Context,
+    ): Int {
+        if (!webapp.isUseContainer) {
+            return Const.NO_CONTAINER
+        }
+        lastSlotForWebApp[webapp.ID]?.let { cachedSlot ->
+            if (cachedSlot in SANDBOX_ACTIVITIES.indices) {
+                return cachedSlot
+            }
+        }
+        val activityManager = c.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        if (activityManager != null) {
+            for (task in activityManager.appTasks.orEmpty()) {
+                val taskInfo = runCatching { task.taskInfo }.getOrNull() ?: continue
+                if (taskInfo.numActivities <= 0) continue
+                val baseIntent = taskInfo.baseIntent ?: continue
+                if (isTrampolineComponent(baseIntent.component)) continue
+                val baseId = baseIntent.getIntExtra(Const.INTENT_WEBAPPID, -1)
+                if (baseId != webapp.ID) continue
+                val slot = getSandboxSlotForComponent(baseIntent.component)
+                if (slot in SANDBOX_ACTIVITIES.indices) {
+                    return slot
+                }
+            }
+        }
+        slotLock.withLock {
+            val stateFile = resolveSlotStorageDir(c)?.let { File(it, SLOT_STATE_FILE) }
+            if (stateFile != null && stateFile.exists()) {
+                val persistedSlot =
+                    runCatching { readPersistedSlotOwnersOrThrow(stateFile) }
+                        .getOrNull()
+                        ?.entries
+                        ?.firstOrNull { (slot, record) ->
+                            slot in SANDBOX_ACTIVITIES.indices && record.webappId == webapp.ID
+                        }?.key
+                if (persistedSlot != null) {
+                    return persistedSlot
+                }
+            }
+        }
+        return webapp.containerId
+    }
+
     @JvmStatic
     fun createShortcutIntent(
         webapp: WebApp,
         c: Context?,
-    ): Intent? = createWebViewIntent(webapp, c)
+    ): Intent? {
+        if (c == null) {
+            return null
+        }
+        return if (webapp.isUseContainer) {
+            createWebViewIntentForSlot(webapp, resolveShortcutSandboxSlot(webapp, c), c)
+        } else {
+            createWebViewIntent(webapp, c)
+        }
+    }
 
     @JvmStatic
     fun createWebViewIntent(
