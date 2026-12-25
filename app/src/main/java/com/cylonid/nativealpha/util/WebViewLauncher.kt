@@ -935,11 +935,7 @@ object WebViewLauncher {
         if (!webapp.isUseContainer) {
             return Const.NO_CONTAINER
         }
-        lastSlotForWebApp[webapp.ID]?.let { cachedSlot ->
-            if (cachedSlot in SANDBOX_ACTIVITIES.indices) {
-                return cachedSlot
-            }
-        }
+        val liveOtherSlots = HashSet<Int>()
         val activityManager = c.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         if (activityManager != null) {
             for (task in activityManager.appTasks.orEmpty()) {
@@ -947,28 +943,50 @@ object WebViewLauncher {
                 if (taskInfo.numActivities <= 0) continue
                 val baseIntent = taskInfo.baseIntent ?: continue
                 if (isTrampolineComponent(baseIntent.component)) continue
-                val baseId = baseIntent.getIntExtra(Const.INTENT_WEBAPPID, -1)
-                if (baseId != webapp.ID) continue
                 val slot = getSandboxSlotForComponent(baseIntent.component)
-                if (slot in SANDBOX_ACTIVITIES.indices) {
+                if (slot !in SANDBOX_ACTIVITIES.indices) continue
+                val baseId = baseIntent.getIntExtra(Const.INTENT_WEBAPPID, -1)
+                if (baseId == webapp.ID) {
                     return slot
+                }
+                if (baseId >= 0) {
+                    liveOtherSlots.add(slot)
                 }
             }
         }
+        var persistedStateReadable = false
+        var cachedContradictedByPersisted = false
+        val cachedSlot = lastSlotForWebApp[webapp.ID]?.takeIf { it in SANDBOX_ACTIVITIES.indices }
         slotLock.withLock {
             val stateFile = resolveSlotStorageDir(c)?.let { File(it, SLOT_STATE_FILE) }
             if (stateFile != null && stateFile.exists()) {
-                val persistedSlot =
-                    runCatching { readPersistedSlotOwnersOrThrow(stateFile) }
-                        .getOrNull()
-                        ?.entries
-                        ?.firstOrNull { (slot, record) ->
-                            slot in SANDBOX_ACTIVITIES.indices && record.webappId == webapp.ID
-                        }?.key
-                if (persistedSlot != null) {
-                    return persistedSlot
+                val persistedOwners = runCatching { readPersistedSlotOwnersOrThrow(stateFile) }.getOrNull()
+                if (persistedOwners != null) {
+                    persistedStateReadable = true
+                    val persistedSlot =
+                        persistedOwners.entries
+                            .firstOrNull { (slot, record) ->
+                                slot in SANDBOX_ACTIVITIES.indices &&
+                                    record.webappId == webapp.ID &&
+                                    slot !in liveOtherSlots
+                            }?.key
+                    if (persistedSlot != null) {
+                        return persistedSlot
+                    }
+                    if (cachedSlot != null) {
+                        val cachedOwner = persistedOwners[cachedSlot]
+                        if (cachedOwner != null && cachedOwner.webappId != webapp.ID) {
+                            cachedContradictedByPersisted = true
+                        }
+                    }
                 }
             }
+        }
+        if (cachedSlot != null &&
+            cachedSlot !in liveOtherSlots &&
+            (!persistedStateReadable || !cachedContradictedByPersisted)
+        ) {
+            return cachedSlot
         }
         return webapp.containerId
     }

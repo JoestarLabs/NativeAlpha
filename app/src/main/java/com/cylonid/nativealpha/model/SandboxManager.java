@@ -37,7 +37,8 @@ public class SandboxManager {
 
 	@NonNull
 	public static String createNewDataDirectorySuffix(@NonNull WebApp webapp) {
-		return "webapp_" + webapp.getID();
+		String token = java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+		return "webapp_" + webapp.getID() + "_" + token;
 	}
 
 	public int calculateNextFreeContainerId() {
@@ -72,18 +73,15 @@ public class SandboxManager {
 		if (websites == null || websites.isEmpty()) {
 			return false;
 		}
-		// First freeze each app's current data directory suffix before changing any
-		// containerId, so deduplicating across all 16 sandbox slots never drops
-		// existing WebView cookies or sessions.
+		// First freeze each app's current data directory suffix (including dormant
+		// apps that still hold a valid containerId) before changing any containerId,
+		// so deduplicating across all 16 sandbox slots or editing a dormant app's URL
+		// never drops existing WebView cookies or sessions.
 		boolean[] used = new boolean[NUM_OF_SANDBOXES];
 		java.util.List<WebApp> duplicates = new java.util.ArrayList<>();
 		boolean changed = false;
 		for (WebApp w : websites) {
 			if (w == null || !w.isActiveEntry()) {
-				continue;
-			}
-			boolean isSandboxed = w.isOverrideGlobalSettings() ? w.isUseContainer() : globalSandboxEnabled;
-			if (!isSandboxed) {
 				continue;
 			}
 			int id = w.getContainerId();
@@ -94,6 +92,10 @@ public class SandboxManager {
 			if (storedSuffix == null || storedSuffix.trim().isEmpty()) {
 				w.setDataDirSuffix(getDataDirectorySuffix(w));
 				changed = true;
+			}
+			boolean isSandboxed = w.isOverrideGlobalSettings() ? w.isUseContainer() : globalSandboxEnabled;
+			if (!isSandboxed) {
+				continue;
 			}
 			if (used[id]) {
 				duplicates.add(w);

@@ -260,4 +260,73 @@ class WebAppSettingsScreenTest {
         assertEquals(8, dm.websites[0].containerId)
         dm.settings.globalWebApp.isUseContainer = false
     }
+
+    @Test
+    fun testReEnablingDormantLegacySandboxPreservesLegacyDataDirSuffix() {
+        val dm = DataManager.getInstance()
+        dm.websites[0].apply {
+            baseUrl = "https://linkedin.com"
+            isOverrideGlobalSettings = true
+            isUseContainer = false
+            isShowExpertSettings = true
+            containerId = 2
+            dataDirSuffix = null
+        }
+        dm.saveWebAppData()
+
+        val viewModel = WebAppSettingsViewModel()
+        composeTestRule.setContent {
+            NativeAlphaTheme {
+                WebAppSettingsScreen(
+                    webappId = testWebAppId,
+                    onNavigateBack = {},
+                    viewModel = viewModel,
+                )
+            }
+        }
+
+        val sandboxStr = context.getString(R.string.enable_sandbox)
+        val sandboxToggle = composeTestRule.onNodeWithText(sandboxStr).performScrollTo()
+        sandboxToggle.assertIsOff()
+        sandboxToggle.performClick()
+        sandboxToggle.assertIsOn()
+
+        composeTestRule.waitForIdle()
+        assertEquals(2, viewModel.draftWebApp?.containerId)
+        assertEquals("2linkedincom_0", viewModel.draftWebApp?.dataDirSuffix)
+    }
+
+    @Test
+    fun testFirstTimeSandboxEnableCreatesUniqueNewDataDirSuffix() {
+        val dm = DataManager.getInstance()
+        dm.websites[0].apply {
+            baseUrl = "https://newapp.example"
+            isOverrideGlobalSettings = true
+            isUseContainer = false
+            isShowExpertSettings = true
+            containerId = Const.NO_CONTAINER
+            dataDirSuffix = null
+        }
+        dm.saveWebAppData()
+
+        val viewModel = WebAppSettingsViewModel()
+        composeTestRule.setContent {
+            NativeAlphaTheme {
+                WebAppSettingsScreen(
+                    webappId = testWebAppId,
+                    onNavigateBack = {},
+                    viewModel = viewModel,
+                )
+            }
+        }
+
+        val sandboxStr = context.getString(R.string.enable_sandbox)
+        val sandboxToggle = composeTestRule.onNodeWithText(sandboxStr).performScrollTo()
+        sandboxToggle.performClick()
+        sandboxToggle.assertIsOn()
+
+        composeTestRule.waitForIdle()
+        val suffix = viewModel.draftWebApp?.dataDirSuffix
+        assertEquals(true, suffix?.startsWith("webapp_0_"))
+    }
 }

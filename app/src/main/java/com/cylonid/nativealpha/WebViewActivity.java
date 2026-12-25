@@ -391,10 +391,7 @@ public class WebViewActivity extends AppCompatActivity
 				int currentSlot = WebViewLauncher.getSandboxSlotForClass(this.getClass());
 				if (currentSlot != Const.NO_CONTAINER) {
 					WebViewLauncher.recordLiveSandboxSlot(this, currentSlot, webapp.getID());
-					if (currentSlot != webapp.getContainerId()) {
-						ShortcutIconUtils.syncPinnedShortcutIntents(this,
-								DataManager.getInstance().getActiveWebsites());
-					}
+					ShortcutIconUtils.syncPinnedShortcutIntents(this, DataManager.getInstance().getActiveWebsites());
 				}
 			} catch (IllegalStateException e) {
 				Timber.e(e, "Failed to set data directory suffix");
@@ -847,6 +844,7 @@ public class WebViewActivity extends AppCompatActivity
 					launched = WebViewLauncher.tryStartWebView(new_webapp, this);
 				}
 				if (launched) {
+					ShortcutIconUtils.syncPinnedShortcutIntents(this, DataManager.getInstance().getActiveWebsites());
 					hideProtectedViewIfNeeded();
 					return;
 				}
