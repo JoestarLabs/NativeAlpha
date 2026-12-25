@@ -48,6 +48,7 @@ data class WebApp(
     var isDrmAllowed = false
     var isShowFullscreen = false
     var isKeepAwake = false
+    var screenOrientation: Int = ScreenOrientation.SYSTEM.id
     var isCameraPermission = false
     var isMicrophonePermission = false
     var isEnableZooming = false
@@ -115,6 +116,7 @@ data class WebApp(
         isDrmAllowed = other.isDrmAllowed
         isShowFullscreen = other.isShowFullscreen
         isKeepAwake = other.isKeepAwake
+        screenOrientation = other.screenOrientation
         isCameraPermission = other.isCameraPermission
         isMicrophonePermission = other.isMicrophonePermission
         isEnableZooming = other.isEnableZooming
