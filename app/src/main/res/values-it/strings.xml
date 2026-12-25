@@ -93,6 +93,11 @@
     <string name="icon_not_found">L\'icona non può essere caricata.</string>
     <string name="privacy_policy">Informativa sulla privacy</string>
     <string name="keep_screen_awake">Mantieni schermo acceso</string>
+    <string name="screen_orientation">Orientamento schermo</string>
+    <string name="screen_orientation_summary">Blocca l\'orientamento dello schermo per questa Web App</string>
+    <string name="screen_orientation_system">Predefinito di sistema</string>
+    <string name="screen_orientation_portrait">Verticale</string>
+    <string name="screen_orientation_landscape">Orizzontale</string>
     <string name="dialog_permission_camera_title">Accesso alla fotocamera</string>
     <string name="dialog_permission_camera_txt">Si desidera concedere a questa Web App l\'accesso alla fotocamera? È possibile revocare questa decisione in qualsiasi momento nel menu Impostazioni della Web App.</string>
     <string name="allow_camera_access">Consenti accesso alla fotocamera</string>
