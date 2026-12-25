@@ -74,10 +74,9 @@
             android:roundIcon="@mipmap/native_alpha"
             android:theme="@style/AppTheme.WebView"
             android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:process=":web_sandbox_0"
-            android:taskAffinity="${applicationId}.sandbox_0"
-            android:documentLaunchMode="intoExisting" />
+            android:taskAffinity="${applicationId}.sandbox_0" />
         <activity-alias
             android:name=".__WebViewActivity_0"
             android:targetActivity=".WebSandboxActivity0"
@@ -90,10 +89,9 @@
             android:roundIcon="@mipmap/native_alpha"
             android:theme="@style/AppTheme.WebView"
             android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:process=":web_sandbox_1"
-            android:taskAffinity="${applicationId}.sandbox_1"
-            android:documentLaunchMode="intoExisting" />
+            android:taskAffinity="${applicationId}.sandbox_1" />
         <activity-alias
             android:name=".__WebViewActivity_1"
             android:targetActivity=".WebSandboxActivity1"
@@ -106,10 +104,9 @@
             android:roundIcon="@mipmap/native_alpha"
             android:theme="@style/AppTheme.WebView"
             android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:process=":web_sandbox_2"
-            android:taskAffinity="${applicationId}.sandbox_2"
-            android:documentLaunchMode="intoExisting" />
+            android:taskAffinity="${applicationId}.sandbox_2" />
         <activity-alias
             android:name=".__WebViewActivity_2"
             android:targetActivity=".WebSandboxActivity2"
@@ -122,10 +119,9 @@
             android:roundIcon="@mipmap/native_alpha"
             android:theme="@style/AppTheme.WebView"
             android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:process=":web_sandbox_3"
-            android:taskAffinity="${applicationId}.sandbox_3"
-            android:documentLaunchMode="intoExisting" />
+            android:taskAffinity="${applicationId}.sandbox_3" />
         <activity-alias
             android:name=".__WebViewActivity_3"
             android:targetActivity=".WebSandboxActivity3"
@@ -138,10 +134,9 @@
             android:roundIcon="@mipmap/native_alpha"
             android:theme="@style/AppTheme.WebView"
             android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:process=":web_sandbox_4"
-            android:taskAffinity="${applicationId}.sandbox_4"
-            android:documentLaunchMode="intoExisting" />
+            android:taskAffinity="${applicationId}.sandbox_4" />
         <activity-alias
             android:name=".__WebViewActivity_4"
             android:targetActivity=".WebSandboxActivity4"
@@ -154,10 +149,9 @@
             android:roundIcon="@mipmap/native_alpha"
             android:theme="@style/AppTheme.WebView"
             android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:process=":web_sandbox_5"
-            android:taskAffinity="${applicationId}.sandbox_5"
-            android:documentLaunchMode="intoExisting" />
+            android:taskAffinity="${applicationId}.sandbox_5" />
         <activity-alias
             android:name=".__WebViewActivity_5"
             android:targetActivity=".WebSandboxActivity5"
@@ -170,10 +164,9 @@
             android:roundIcon="@mipmap/native_alpha"
             android:theme="@style/AppTheme.WebView"
             android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:process=":web_sandbox_6"
-            android:taskAffinity="${applicationId}.sandbox_6"
-            android:documentLaunchMode="intoExisting" />
+            android:taskAffinity="${applicationId}.sandbox_6" />
         <activity-alias
             android:name=".__WebViewActivity_6"
             android:targetActivity=".WebSandboxActivity6"
@@ -186,10 +179,9 @@
             android:roundIcon="@mipmap/native_alpha"
             android:theme="@style/AppTheme.WebView"
             android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:process=":web_sandbox_7"
-            android:taskAffinity="${applicationId}.sandbox_7"
-            android:documentLaunchMode="intoExisting" />
+            android:taskAffinity="${applicationId}.sandbox_7" />
         <activity-alias
             android:name=".__WebViewActivity_7"
             android:targetActivity=".WebSandboxActivity7"
@@ -202,10 +194,9 @@
             android:roundIcon="@mipmap/native_alpha"
             android:theme="@style/AppTheme.WebView"
             android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:process=":web_sandbox_8"
-            android:taskAffinity="${applicationId}.sandbox_8"
-            android:documentLaunchMode="intoExisting" />
+            android:taskAffinity="${applicationId}.sandbox_8" />
         <activity
             android:name=".WebSandboxActivity9"
             android:parentActivityName=".MainActivity"
@@ -214,10 +205,9 @@
             android:roundIcon="@mipmap/native_alpha"
             android:theme="@style/AppTheme.WebView"
             android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:process=":web_sandbox_9"
-            android:taskAffinity="${applicationId}.sandbox_9"
-            android:documentLaunchMode="intoExisting" />
+            android:taskAffinity="${applicationId}.sandbox_9" />
         <activity
             android:name=".WebSandboxActivity10"
             android:parentActivityName=".MainActivity"
@@ -226,10 +216,9 @@
             android:roundIcon="@mipmap/native_alpha"
             android:theme="@style/AppTheme.WebView"
             android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:process=":web_sandbox_10"
-            android:taskAffinity="${applicationId}.sandbox_10"
-            android:documentLaunchMode="intoExisting" />
+            android:taskAffinity="${applicationId}.sandbox_10" />
         <activity
             android:name=".WebSandboxActivity11"
             android:parentActivityName=".MainActivity"
@@ -238,10 +227,9 @@
             android:roundIcon="@mipmap/native_alpha"
             android:theme="@style/AppTheme.WebView"
             android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:process=":web_sandbox_11"
-            android:taskAffinity="${applicationId}.sandbox_11"
-            android:documentLaunchMode="intoExisting" />
+            android:taskAffinity="${applicationId}.sandbox_11" />
         <activity
             android:name=".WebSandboxActivity12"
             android:parentActivityName=".MainActivity"
@@ -250,10 +238,9 @@
             android:roundIcon="@mipmap/native_alpha"
             android:theme="@style/AppTheme.WebView"
             android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:process=":web_sandbox_12"
-            android:taskAffinity="${applicationId}.sandbox_12"
-            android:documentLaunchMode="intoExisting" />
+            android:taskAffinity="${applicationId}.sandbox_12" />
         <activity
             android:name=".WebSandboxActivity13"
             android:parentActivityName=".MainActivity"
@@ -262,10 +249,9 @@
             android:roundIcon="@mipmap/native_alpha"
             android:theme="@style/AppTheme.WebView"
             android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:process=":web_sandbox_13"
-            android:taskAffinity="${applicationId}.sandbox_13"
-            android:documentLaunchMode="intoExisting" />
+            android:taskAffinity="${applicationId}.sandbox_13" />
         <activity
             android:name=".WebSandboxActivity14"
             android:parentActivityName=".MainActivity"
@@ -274,10 +260,9 @@
             android:roundIcon="@mipmap/native_alpha"
             android:theme="@style/AppTheme.WebView"
             android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:process=":web_sandbox_14"
-            android:taskAffinity="${applicationId}.sandbox_14"
-            android:documentLaunchMode="intoExisting" />
+            android:taskAffinity="${applicationId}.sandbox_14" />
         <activity
             android:name=".WebSandboxActivity15"
             android:parentActivityName=".MainActivity"
@@ -286,10 +271,9 @@
             android:roundIcon="@mipmap/native_alpha"
             android:theme="@style/AppTheme.WebView"
             android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:process=":web_sandbox_15"
-            android:taskAffinity="${applicationId}.sandbox_15"
-            android:documentLaunchMode="intoExisting" />
+            android:taskAffinity="${applicationId}.sandbox_15" />
         <activity
             android:name="com.cylonid.nativealpha.SettingsActivity"
             android:parentActivityName=".MainActivity"
