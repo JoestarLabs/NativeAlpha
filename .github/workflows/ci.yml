@@ -36,8 +36,8 @@ jobs:
       - name: Run Code Format Check, Unit Tests & Lint
         run: ./gradlew spotlessCheck testStandardDebugUnitTest lintStandardDebug
 
-      - name: Assemble Debug APK
-        run: ./gradlew assembleStandardDebug
+      - name: Assemble Debug & Instrumented Test APKs
+        run: ./gradlew assembleStandardDebug assembleStandardDebugAndroidTest
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v7
