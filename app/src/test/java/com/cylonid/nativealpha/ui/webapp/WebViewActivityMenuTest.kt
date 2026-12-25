@@ -111,4 +111,48 @@ class WebViewActivityMenuTest {
             assertEquals("https://example.com/test-page", clipData?.getItemAt(0)?.text?.toString())
         }
     }
+
+    @Test
+    fun testForceClearCacheTemporarilyOverridesAndRestoresCacheMode() {
+        val intent =
+            Intent(context, WebViewActivity::class.java).apply {
+                putExtra(Const.INTENT_WEBAPPID, testWebAppId)
+            }
+        val controller = Robolectric.buildActivity(WebViewActivity::class.java, intent)
+        val activity =
+            controller
+                .create()
+                .start()
+                .resume()
+                .get()
+        val listener = activity as WebViewMenuListener
+
+        val wvField = WebViewActivity::class.java.getDeclaredField("wv")
+        wvField.isAccessible = true
+        val wv = wvField.get(activity) as android.webkit.WebView
+
+        val restoreField = WebViewActivity::class.java.getDeclaredField("restoreCacheModeAfterReload")
+        restoreField.isAccessible = true
+        val savedModeField = WebViewActivity::class.java.getDeclaredField("savedCacheMode")
+        savedModeField.isAccessible = true
+
+        val originalMode = android.webkit.WebSettings.LOAD_CACHE_ELSE_NETWORK
+        wv.settings.cacheMode = originalMode
+
+        listener.onForceClearCache()
+        assertEquals(android.webkit.WebSettings.LOAD_NO_CACHE, wv.settings.cacheMode)
+        assertTrue(restoreField.getBoolean(activity))
+        assertEquals(originalMode, savedModeField.getInt(activity))
+
+        // Calling again before onPageFinished must keep original savedCacheMode
+        listener.onForceClearCache()
+        assertEquals(android.webkit.WebSettings.LOAD_NO_CACHE, wv.settings.cacheMode)
+        assertTrue(restoreField.getBoolean(activity))
+        assertEquals(originalMode, savedModeField.getInt(activity))
+
+        // Finishing load restores the original cacheMode
+        wv.webViewClient.onPageFinished(wv, "https://example.com")
+        assertEquals(originalMode, wv.settings.cacheMode)
+        org.junit.Assert.assertFalse(restoreField.getBoolean(activity))
+    }
 }

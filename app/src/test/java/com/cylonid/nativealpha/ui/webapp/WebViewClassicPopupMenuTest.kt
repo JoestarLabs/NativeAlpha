@@ -37,6 +37,8 @@ class WebViewClassicPopupMenuTest {
 
                 override fun onReload() {}
 
+                override fun onForceClearCache() {}
+
                 override fun onShare() {}
 
                 override fun onCopyUrl() {}
@@ -73,6 +75,8 @@ class WebViewClassicPopupMenuTest {
 
                 override fun onReload() {}
 
+                override fun onForceClearCache() {}
+
                 override fun onShare() {}
 
                 override fun onCopyUrl() {}
@@ -101,6 +105,7 @@ class WebViewClassicPopupMenuTest {
         var backClicked = false
         var forwardClicked = false
         var reloadClicked = false
+        var forceClearCacheClicked = false
         var shareClicked = false
         var copyClicked = false
         var mainMenuClicked = false
@@ -119,6 +124,10 @@ class WebViewClassicPopupMenuTest {
 
                 override fun onReload() {
                     reloadClicked = true
+                }
+
+                override fun onForceClearCache() {
+                    forceClearCacheClicked = true
                 }
 
                 override fun onShare() {
@@ -173,6 +182,9 @@ class WebViewClassicPopupMenuTest {
 
         moreMenu?.performIdentifierAction(R.id.cmFallbackContextmenuTemp, 0)
         assertTrue("onFallbackContextMenu should be called", fallbackClicked)
+
+        moreMenu?.performIdentifierAction(R.id.cmItemForceClearCache, 0)
+        assertTrue("onForceClearCache should be called", forceClearCacheClicked)
 
         moreMenu?.performIdentifierAction(R.id.cmItemCloseWebApp, 0)
         assertTrue("onCloseWebApp should be called", closeClicked)

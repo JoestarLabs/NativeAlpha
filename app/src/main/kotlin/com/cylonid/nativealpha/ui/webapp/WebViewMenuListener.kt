@@ -7,6 +7,8 @@ interface WebViewMenuListener {
 
     fun onReload()
 
+    fun onForceClearCache()
+
     fun onShare()
 
     fun onCopyUrl()

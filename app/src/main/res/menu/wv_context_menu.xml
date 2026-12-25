@@ -63,6 +63,12 @@
                     app:iconTint="?attr/colorOnSurface"
                     android:iconTint="?attr/colorOnSurface" />
                 <item
+                    android:id="@+id/cmItemForceClearCache"
+                    android:title="@string/force_clear_cache"
+                    android:icon="@drawable/ic_baseline_cleaning_services_24"
+                    app:iconTint="?attr/colorOnSurface"
+                    android:iconTint="?attr/colorOnSurface" />
+                <item
                     android:id="@+id/cmItemCloseWebApp"
                     android:title="@string/close_web_app"
                     android:icon="@drawable/ic_baseline_exit_to_app_24"

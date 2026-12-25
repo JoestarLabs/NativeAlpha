@@ -35,6 +35,8 @@ class WebViewMenuLauncherTest {
 
                 override fun onReload() {}
 
+                override fun onForceClearCache() {}
+
                 override fun onShare() {}
 
                 override fun onCopyUrl() {}

@@ -18,6 +18,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.automirrored.rounded.MenuOpen
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Home
@@ -230,6 +231,7 @@ fun WebViewMenuQuickBar(
 @Composable
 fun WebViewMenuActionList(
     onMainMenu: () -> Unit,
+    onForceClearCache: () -> Unit,
     onFallbackContextMenu: () -> Unit,
     onCloseWebApp: () -> Unit,
     onDismiss: () -> Unit,
@@ -241,6 +243,16 @@ fun WebViewMenuActionList(
             title = stringResource(R.string.to_main_menu),
             onClick = {
                 onMainMenu()
+                onDismiss()
+            },
+        )
+
+        WebViewMenuItemRow(
+            icon = Icons.Rounded.CleaningServices,
+            title = stringResource(R.string.force_clear_cache),
+            subtitle = stringResource(R.string.force_clear_cache_sub),
+            onClick = {
+                onForceClearCache()
                 onDismiss()
             },
         )
