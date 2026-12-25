@@ -193,6 +193,11 @@
     <string name="about_debug_info_title">Debug-Infos kopieren</string>
     <string name="about_debug_info_desc">Geräte-, WebView- und App-Diagnosedaten für Fehlerberichte kopieren</string>
     <string name="about_debug_info_copied">Debug-Infos in die Zwischenablage kopiert</string>
+    <string name="diagnostics">Diagnose</string>
+    <string name="copy_web_app_debug_info">Web-App-Debug-Infos kopieren</string>
+    <string name="copy_web_app_debug_info_desc">Effektive Einstellungen dieser Web-App und Gerätediagnose für Fehlerberichte kopieren</string>
+    <string name="copy_global_web_app_debug_info">Globale Web-App-Debug-Infos kopieren</string>
+    <string name="copy_global_web_app_debug_info_desc">Globale Web-App-Einstellungen und Gerätediagnose für Fehlerberichte kopieren</string>
     <string name="force_dark_mode_only_system_dark">Nur bei dunklem Systemdesign</string>
     <string name="file_download_complete">%1$s heruntergeladen</string>
     <string name="open">Öffnen</string>

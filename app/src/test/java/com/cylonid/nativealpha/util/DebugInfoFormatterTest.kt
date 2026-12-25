@@ -55,16 +55,18 @@ class DebugInfoFormatterTest {
             )
 
         val formatted = DebugInfoFormatter.format(info)
-        assertTrue(formatted.contains("App: Native Alpha 1.6.7 (42, standard/release)"))
-        assertTrue(formatted.contains("Android: 15 (API 35)"))
-        assertTrue(formatted.contains("Security Patch: 2026-11-05"))
-        assertTrue(formatted.contains("Device: Google Pixel 8 Pro (google/husky)"))
-        assertTrue(formatted.contains("ROM: One UI 7.0"))
-        assertTrue(formatted.contains("Build: AP3A.241105.007"))
-        assertTrue(formatted.contains("WebView: com.google.android.webview (131.0.6778.104)"))
-        assertTrue(formatted.contains("Locale: en-US | Theme: System (DynamicColor=true)"))
-        assertTrue(formatted.contains("Battery Optimization Ignored: true"))
-        assertTrue(formatted.contains("WebApps: 5 active (2 sandboxed) | Global Adblock=true, Biometric=false"))
+        assertTrue(formatted.startsWith("<details>\n<summary>Native Alpha Debug Info (v1.6.7)</summary>"))
+        assertTrue(formatted.endsWith("</details>"))
+        assertTrue(formatted.contains("- **App:** Native Alpha 1.6.7 (42, standard/release)"))
+        assertTrue(formatted.contains("- **Android:** 15 (API 35)"))
+        assertTrue(formatted.contains("- **Security Patch:** 2026-11-05"))
+        assertTrue(formatted.contains("- **Device:** Google Pixel 8 Pro (google/husky)"))
+        assertTrue(formatted.contains("- **ROM:** One UI 7.0"))
+        assertTrue(formatted.contains("- **Build:** AP3A.241105.007"))
+        assertTrue(formatted.contains("- **WebView:** com.google.android.webview (131.0.6778.104)"))
+        assertTrue(formatted.contains("- **Locale:** en-US | **Theme:** System (DynamicColor=true)"))
+        assertTrue(formatted.contains("- **Battery Optimization Ignored:** true"))
+        assertTrue(formatted.contains("- **WebApps:** 5 active (2 sandboxed) | Global Adblock=true, Biometric=false"))
     }
 
     @Test
@@ -102,7 +104,7 @@ class DebugInfoFormatterTest {
         assertFalse(formatted.contains("Build:"))
         assertFalse(formatted.contains("WebView:"))
         assertFalse(formatted.contains("Battery Optimization Ignored:"))
-        assertTrue(formatted.contains("Locale: en | Theme: Dark (DynamicColor=false)"))
+        assertTrue(formatted.contains("- **Locale:** en | **Theme:** Dark (DynamicColor=false)"))
     }
 
     @Test
@@ -235,5 +237,101 @@ class DebugInfoFormatterTest {
         assertEquals(2, info.activeWebAppCount)
         assertEquals(1, info.sandboxedWebAppCount)
         dm.settings.globalWebApp.isUseContainer = false
+    }
+
+    @Test
+    fun testCollectAndFormatWebAppWithOverridesOmitsPii() {
+        val envInfo = DebugInfoFormatter.collect(context) { null }
+        val app =
+            WebApp("https://private-bank.example/account", 1, 0).apply {
+                title = "My Private Bank"
+                isOverrideGlobalSettings = true
+                isAllowJs = false
+                isUseAdblock = true
+                adBlockSettings =
+                    mutableListOf(
+                        com.cylonid.nativealpha.model
+                            .AdblockConfig("SecretList", "https://lists.example/secret.txt"),
+                    )
+                isUseCustomUserAgent = true
+                userAgent = "CustomSecretAgent/9.9"
+                isAutoreload = true
+                timeAutoreload = 30
+                isUseTimespanDarkMode = true
+                timespanDarkModeBegin = "21:30"
+                timespanDarkModeEnd = "07:00"
+                isUseContainer = true
+                containerId = 3
+            }
+
+        val webAppInfo = DebugInfoFormatter.collectWebApp(app, isGlobalTemplate = false, globalTemplate = null)
+        val formatted = DebugInfoFormatter.formatWebApp(envInfo, webAppInfo)
+
+        assertTrue(formatted.startsWith("<details>\n<summary>Native Alpha Web App Debug Info"))
+        assertTrue(formatted.endsWith("</details>"))
+        assertTrue(formatted.contains("### Environment"))
+        assertTrue(formatted.contains("### Web App Settings"))
+        assertTrue(formatted.contains("- **Scope:** Per-app overrides enabled"))
+        assertTrue(formatted.contains("**JavaScript:** false"))
+        assertTrue(formatted.contains("**Adblock:** true (sources: 1)"))
+        assertTrue(formatted.contains("Custom User-Agent=true (configured=true)"))
+        assertTrue(formatted.contains("Autoreload=true (30s)"))
+        assertTrue(formatted.contains("Timespan=true (21:30-07:00)"))
+        assertTrue(formatted.contains("- **Sandbox / Container:** true (assigned=true)"))
+        assertFalse(formatted.contains("private-bank.example"))
+        assertFalse(formatted.contains("My Private Bank"))
+        assertFalse(formatted.contains("CustomSecretAgent/9.9"))
+        assertFalse(formatted.contains("SecretList"))
+        assertFalse(formatted.contains("lists.example"))
+    }
+
+    @Test
+    fun testCollectAndFormatWebAppInheritingGlobalUsesGlobalTemplateSettings() {
+        val envInfo = DebugInfoFormatter.collect(context) { null }
+        val global =
+            WebApp("about:blank", Int.MAX_VALUE, 0).apply {
+                isAllowJs = false
+                isBlockImages = true
+                isUseContainer = true
+            }
+        val app =
+            WebApp("https://inheriting-app.example", 2, 0).apply {
+                title = "Inheriting App"
+                isOverrideGlobalSettings = false
+                isAllowJs = true
+                isBlockImages = false
+                isUseContainer = false
+                containerId = 4
+            }
+
+        val webAppInfo = DebugInfoFormatter.collectWebApp(app, isGlobalTemplate = false, globalTemplate = global)
+        val formatted = DebugInfoFormatter.formatWebApp(envInfo, webAppInfo)
+
+        assertTrue(formatted.contains("- **Scope:** Inheriting Global Web App Settings"))
+        assertTrue(formatted.contains("**JavaScript:** false"))
+        assertTrue(formatted.contains("Block Images=true"))
+        assertTrue(formatted.contains("- **Sandbox / Container:** true (assigned=true)"))
+        assertFalse(formatted.contains("inheriting-app.example"))
+        assertFalse(formatted.contains("Inheriting App"))
+    }
+
+    @Test
+    fun testCollectAndFormatGlobalWebAppTemplate() {
+        val envInfo = DebugInfoFormatter.collect(context) { null }
+        val global =
+            WebApp("about:blank", Int.MAX_VALUE, 0).apply {
+                isUseContainer = true
+                isBiometricProtection = true
+            }
+
+        val webAppInfo = DebugInfoFormatter.collectWebApp(global, isGlobalTemplate = true, globalTemplate = global)
+        val formatted = DebugInfoFormatter.formatWebApp(envInfo, webAppInfo)
+
+        assertTrue(formatted.startsWith("<details>\n<summary>Native Alpha Global Web App Debug Info"))
+        assertTrue(formatted.contains("### Global Web App Settings"))
+        assertTrue(formatted.contains("- **Scope:** Global Web App Template"))
+        assertTrue(formatted.contains("- **Sandbox / Container:** true"))
+        assertFalse(formatted.contains("assigned="))
+        assertTrue(formatted.contains("Biometric=true"))
     }
 }

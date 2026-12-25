@@ -3,6 +3,8 @@ package com.cylonid.nativealpha.ui.webapp
 import android.app.Activity
 import android.app.ActivityManager
 import android.app.TimePickerDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.layout.Column
@@ -28,7 +30,9 @@ import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.BrightnessAuto
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DataSaverOn
@@ -65,6 +69,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -72,6 +78,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,9 +105,13 @@ import com.cylonid.nativealpha.ui.components.SettingsSectionHeader
 import com.cylonid.nativealpha.ui.components.SettingsSwitchItem
 import com.cylonid.nativealpha.util.Const
 import com.cylonid.nativealpha.util.DateUtils
+import com.cylonid.nativealpha.util.DebugInfoFormatter
 import com.cylonid.nativealpha.util.ProcessUtils
 import com.cylonid.nativealpha.util.ShortcutIconUtils
 import com.cylonid.nativealpha.util.WebViewLauncher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Calendar
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -237,6 +248,9 @@ fun WebAppSettingsScreen(
     }
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val coroutineScope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val copiedMessage = stringResource(R.string.about_debug_info_copied)
 
     val screenTitle =
         if (isGlobalWebApp) {
@@ -256,6 +270,7 @@ fun WebAppSettingsScreen(
 
     Scaffold(
         modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             MediumFlexibleTopAppBar(
                 title = {
@@ -864,6 +879,54 @@ fun WebAppSettingsScreen(
                         )
                     }
                 }
+            }
+
+            Spacer(Modifier.height(20.dp))
+
+            // ── Section 8: Diagnostics ──
+            SettingsSectionHeader(stringResource(R.string.diagnostics))
+
+            RoundedCardContainer(modifier = Modifier.fillMaxWidth()) {
+                SettingsActionItem(
+                    title =
+                        stringResource(
+                            if (isGlobalWebApp) {
+                                R.string.copy_global_web_app_debug_info
+                            } else {
+                                R.string.copy_web_app_debug_info
+                            },
+                        ),
+                    description =
+                        stringResource(
+                            if (isGlobalWebApp) {
+                                R.string.copy_global_web_app_debug_info_desc
+                            } else {
+                                R.string.copy_web_app_debug_info_desc
+                            },
+                        ),
+                    icon = Icons.Rounded.BugReport,
+                    trailingIcon = Icons.Rounded.ContentCopy,
+                    onClick = {
+                        val webAppSnapshot = webapp.deepCopy()
+                        val globalSnapshot = dataManager.settings.globalWebApp.deepCopy()
+                        coroutineScope.launch {
+                            val debugText =
+                                withContext(Dispatchers.IO) {
+                                    val envInfo = DebugInfoFormatter.collect(context)
+                                    val webAppInfo =
+                                        DebugInfoFormatter.collectWebApp(
+                                            webApp = webAppSnapshot,
+                                            isGlobalTemplate = isGlobalWebApp,
+                                            globalTemplate = globalSnapshot,
+                                        )
+                                    DebugInfoFormatter.formatWebApp(envInfo, webAppInfo)
+                                }
+                            val clipboard = context.getSystemService(ClipboardManager::class.java)
+                            clipboard?.setPrimaryClip(ClipData.newPlainText("Native Alpha Debug Info", debugText))
+                            snackbarHostState.showSnackbar(copiedMessage)
+                        }
+                    },
+                )
             }
 
             Spacer(Modifier.height(32.dp))

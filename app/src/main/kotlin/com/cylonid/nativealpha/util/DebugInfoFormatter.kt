@@ -7,6 +7,8 @@ import android.os.PowerManager
 import androidx.webkit.WebViewCompat
 import com.cylonid.nativealpha.BuildConfig
 import com.cylonid.nativealpha.model.DataManager
+import com.cylonid.nativealpha.model.SandboxManager
+import com.cylonid.nativealpha.model.WebApp
 import java.io.IOException
 
 /**
@@ -36,6 +38,53 @@ data class DebugInfo(
     val sandboxedWebAppCount: Int,
     val globalAdblockEnabled: Boolean,
     val globalBiometricEnabled: Boolean,
+)
+
+/**
+ * Sanitized diagnostic snapshot of a single web app's effective settings (or the global template).
+ * Explicitly omits PII and free-text values such as URL, title, custom user-agent string, and adblock source URLs.
+ */
+data class WebAppDebugInfo(
+    val isGlobalTemplate: Boolean,
+    val overrideGlobalSettings: Boolean,
+    val openUrlExternal: Boolean,
+    val allowCookies: Boolean,
+    val allowThirdPartyCookies: Boolean,
+    val restorePage: Boolean,
+    val allowJs: Boolean,
+    val requestDesktop: Boolean,
+    val clearCache: Boolean,
+    val useAdblock: Boolean,
+    val adblockSourceCount: Int,
+    val sendSaveDataRequest: Boolean,
+    val blockImages: Boolean,
+    val allowHttp: Boolean,
+    val allowLocationAccess: Boolean,
+    val useCustomUserAgent: Boolean,
+    val hasCustomUserAgent: Boolean,
+    val autoreload: Boolean,
+    val timeAutoreloadSeconds: Int,
+    val forceDarkMode: Boolean,
+    val forceDarkOnlyWhenSystemDark: Boolean,
+    val useTimespanDarkMode: Boolean,
+    val timespanDarkModeBegin: String?,
+    val timespanDarkModeEnd: String?,
+    val ignoreSslErrors: Boolean,
+    val showExpertSettings: Boolean,
+    val safeBrowsing: Boolean,
+    val blockThirdPartyRequests: Boolean,
+    val useContainer: Boolean,
+    val hasAssignedContainerId: Boolean,
+    val drmAllowed: Boolean,
+    val showFullscreen: Boolean,
+    val keepAwake: Boolean,
+    val cameraPermission: Boolean,
+    val microphonePermission: Boolean,
+    val enableZooming: Boolean,
+    val biometricProtection: Boolean,
+    val allowMediaPlaybackInBackground: Boolean,
+    val alwaysUseFallbackContextMenu: Boolean,
+    val useBuiltinPdfViewer: Boolean,
 )
 
 /**
@@ -98,39 +147,199 @@ object DebugInfoFormatter {
     }
 
     /**
-     * Formats [info] as a clean multi-line plain-text block suitable for pasting into issue trackers.
+     * Collects a sanitized snapshot of [webApp]'s effective settings.
+     * When [isGlobalTemplate] is false and [webApp].isOverrideGlobalSettings is false, values are taken from [globalTemplate].
+     */
+    fun collectWebApp(
+        webApp: WebApp,
+        isGlobalTemplate: Boolean,
+        globalTemplate: WebApp? = runCatching { DataManager.getInstance().settings.globalWebApp }.getOrNull(),
+    ): WebAppDebugInfo {
+        val effective =
+            if (isGlobalTemplate || webApp.isOverrideGlobalSettings) {
+                webApp
+            } else {
+                globalTemplate ?: webApp
+            }
+        return WebAppDebugInfo(
+            isGlobalTemplate = isGlobalTemplate,
+            overrideGlobalSettings = webApp.isOverrideGlobalSettings,
+            openUrlExternal = effective.isOpenUrlExternal,
+            allowCookies = effective.isAllowCookies,
+            allowThirdPartyCookies = effective.isAllowThirdPartyCookies,
+            restorePage = effective.isRestorePage,
+            allowJs = effective.isAllowJs,
+            requestDesktop = effective.isRequestDesktop,
+            clearCache = effective.isClearCache,
+            useAdblock = effective.isUseAdblock,
+            adblockSourceCount = effective.adBlockSettings.size,
+            sendSaveDataRequest = effective.isSendSavedataRequest,
+            blockImages = effective.isBlockImages,
+            allowHttp = effective.isAllowHttp,
+            allowLocationAccess = effective.isAllowLocationAccess,
+            useCustomUserAgent = effective.isUseCustomUserAgent,
+            hasCustomUserAgent = !effective.userAgent.isNullOrBlank(),
+            autoreload = effective.isAutoreload,
+            timeAutoreloadSeconds = effective.timeAutoreload,
+            forceDarkMode = effective.isForceDarkMode,
+            forceDarkOnlyWhenSystemDark = effective.isForceDarkOnlyWhenSystemDark,
+            useTimespanDarkMode = effective.isUseTimespanDarkMode,
+            timespanDarkModeBegin = effective.timespanDarkModeBegin,
+            timespanDarkModeEnd = effective.timespanDarkModeEnd,
+            ignoreSslErrors = effective.isIgnoreSslErrors,
+            showExpertSettings = effective.isShowExpertSettings,
+            safeBrowsing = effective.isSafeBrowsing,
+            blockThirdPartyRequests = effective.isBlockThirdPartyRequests,
+            useContainer = effective.isUseContainer,
+            hasAssignedContainerId = !isGlobalTemplate && SandboxManager.isValidSandboxId(webApp.containerId),
+            drmAllowed = effective.isDrmAllowed,
+            showFullscreen = effective.isShowFullscreen,
+            keepAwake = effective.isKeepAwake,
+            cameraPermission = effective.isCameraPermission,
+            microphonePermission = effective.isMicrophonePermission,
+            enableZooming = effective.isEnableZooming,
+            biometricProtection = effective.isBiometricProtection,
+            allowMediaPlaybackInBackground = effective.isAllowMediaPlaybackInBackground,
+            alwaysUseFallbackContextMenu = effective.alwaysUseFallbackContextMenu,
+            useBuiltinPdfViewer = effective.isUseBuiltinPdfViewer,
+        )
+    }
+
+    /**
+     * Formats [info] as a GitHub-flavored Markdown collapsible block suitable for pasting into issue trackers.
      */
     fun format(info: DebugInfo): String =
         buildString {
-            appendLine("App: Native Alpha ${info.appVersionName} (${info.appVersionCode}, ${info.buildFlavor}/${info.buildType})")
-            appendLine("Android: ${info.androidRelease} (API ${info.sdkInt})")
-            if (info.securityPatch.isNotBlank()) {
-                appendLine("Security Patch: ${info.securityPatch}")
-            }
-            appendLine("Device: ${info.manufacturer} ${info.model} (${info.brand}/${info.device})")
-            if (!info.romVersion.isNullOrBlank()) {
-                appendLine("ROM: ${info.romVersion}")
-            }
-            if (info.buildDisplay.isNotBlank()) {
-                appendLine("Build: ${info.buildDisplay}")
-            }
-            if (!info.webViewPackage.isNullOrBlank()) {
-                val versionSuffix =
-                    info.webViewVersion
-                        ?.takeIf { it.isNotBlank() }
-                        ?.let { " ($it)" }
-                        .orEmpty()
-                appendLine("WebView: ${info.webViewPackage}$versionSuffix")
-            }
-            appendLine("Locale: ${info.appLocale} | Theme: ${info.themeMode} (DynamicColor=${info.dynamicColor})")
-            if (info.ignoringBatteryOptimizations != null) {
-                appendLine("Battery Optimization Ignored: ${info.ignoringBatteryOptimizations}")
-            }
-            append(
-                "WebApps: ${info.activeWebAppCount} active (${info.sandboxedWebAppCount} sandboxed) | " +
-                    "Global Adblock=${info.globalAdblockEnabled}, Biometric=${info.globalBiometricEnabled}",
-            )
+            appendLine("<details>")
+            appendLine("<summary>Native Alpha Debug Info (v${info.appVersionName})</summary>")
+            appendLine()
+            appendEnvironmentBullets(info)
+            appendLine()
+            append("</details>")
         }
+
+    /**
+     * Formats [envInfo] and [webAppInfo] as a GitHub-flavored Markdown collapsible block suitable for bug reports.
+     */
+    fun formatWebApp(
+        envInfo: DebugInfo,
+        webAppInfo: WebAppDebugInfo,
+    ): String =
+        buildString {
+            val label = if (webAppInfo.isGlobalTemplate) "Global Web App" else "Web App"
+            val sectionTitle = if (webAppInfo.isGlobalTemplate) "Global Web App Settings" else "Web App Settings"
+            val scope =
+                when {
+                    webAppInfo.isGlobalTemplate -> "Global Web App Template"
+                    webAppInfo.overrideGlobalSettings -> "Per-app overrides enabled"
+                    else -> "Inheriting Global Web App Settings"
+                }
+            val darkModeTimespan =
+                if (webAppInfo.useTimespanDarkMode) {
+                    val begin = webAppInfo.timespanDarkModeBegin.orEmpty()
+                    val end = webAppInfo.timespanDarkModeEnd.orEmpty()
+                    if (begin.isNotBlank() || end.isNotBlank()) "true ($begin-$end)" else "true"
+                } else {
+                    "false"
+                }
+            val autoreloadText =
+                if (webAppInfo.autoreload) {
+                    "true (${webAppInfo.timeAutoreloadSeconds}s)"
+                } else {
+                    "false"
+                }
+            val sandboxText =
+                if (!webAppInfo.isGlobalTemplate && webAppInfo.useContainer) {
+                    "${webAppInfo.useContainer} (assigned=${webAppInfo.hasAssignedContainerId})"
+                } else {
+                    "${webAppInfo.useContainer}"
+                }
+
+            appendLine("<details>")
+            appendLine("<summary>Native Alpha $label Debug Info (v${envInfo.appVersionName})</summary>")
+            appendLine()
+            appendLine("### Environment")
+            appendEnvironmentBullets(envInfo)
+            appendLine()
+            appendLine("### $sectionTitle")
+            appendLine("- **Scope:** $scope")
+            appendLine(
+                "- **JavaScript:** ${webAppInfo.allowJs} | " +
+                    "**Cookies:** ${webAppInfo.allowCookies} (3P: ${webAppInfo.allowThirdPartyCookies}) | " +
+                    "**Adblock:** ${webAppInfo.useAdblock} (sources: ${webAppInfo.adblockSourceCount})",
+            )
+            appendLine(
+                "- **Privacy & Security:** Safe Browsing=${webAppInfo.safeBrowsing}, " +
+                    "Block 3P Requests=${webAppInfo.blockThirdPartyRequests}, " +
+                    "Allow HTTP=${webAppInfo.allowHttp}, " +
+                    "Ignore SSL Errors=${webAppInfo.ignoreSslErrors}, " +
+                    "Biometric=${webAppInfo.biometricProtection}",
+            )
+            appendLine("- **Sandbox / Container:** $sandboxText")
+            appendLine(
+                "- **Content & Rendering:** Desktop Mode=${webAppInfo.requestDesktop}, " +
+                    "Custom User-Agent=${webAppInfo.useCustomUserAgent} (configured=${webAppInfo.hasCustomUserAgent}), " +
+                    "Block Images=${webAppInfo.blockImages}, " +
+                    "Save-Data=${webAppInfo.sendSaveDataRequest}, " +
+                    "Built-in PDF Viewer=${webAppInfo.useBuiltinPdfViewer}, " +
+                    "Zoom=${webAppInfo.enableZooming}",
+            )
+            appendLine(
+                "- **Dark Mode:** Force Dark=${webAppInfo.forceDarkMode}, " +
+                    "Only When System Dark=${webAppInfo.forceDarkOnlyWhenSystemDark}, " +
+                    "Timespan=$darkModeTimespan",
+            )
+            appendLine(
+                "- **Behavior & Navigation:** Open External Links=${webAppInfo.openUrlExternal}, " +
+                    "Restore Page=${webAppInfo.restorePage}, " +
+                    "Clear Cache on Exit=${webAppInfo.clearCache}, " +
+                    "Autoreload=$autoreloadText, " +
+                    "Fullscreen=${webAppInfo.showFullscreen}, " +
+                    "Keep Awake=${webAppInfo.keepAwake}, " +
+                    "Fallback Context Menu=${webAppInfo.alwaysUseFallbackContextMenu}",
+            )
+            appendLine(
+                "- **Permissions & Media:** Location=${webAppInfo.allowLocationAccess}, " +
+                    "Camera=${webAppInfo.cameraPermission}, " +
+                    "Microphone=${webAppInfo.microphonePermission}, " +
+                    "DRM=${webAppInfo.drmAllowed}, " +
+                    "Background Media=${webAppInfo.allowMediaPlaybackInBackground}",
+            )
+            appendLine("- **Expert Settings Shown:** ${webAppInfo.showExpertSettings}")
+            appendLine()
+            append("</details>")
+        }
+
+    private fun StringBuilder.appendEnvironmentBullets(info: DebugInfo) {
+        appendLine("- **App:** Native Alpha ${info.appVersionName} (${info.appVersionCode}, ${info.buildFlavor}/${info.buildType})")
+        appendLine("- **Android:** ${info.androidRelease} (API ${info.sdkInt})")
+        if (info.securityPatch.isNotBlank()) {
+            appendLine("- **Security Patch:** ${info.securityPatch}")
+        }
+        appendLine("- **Device:** ${info.manufacturer} ${info.model} (${info.brand}/${info.device})")
+        if (!info.romVersion.isNullOrBlank()) {
+            appendLine("- **ROM:** ${info.romVersion}")
+        }
+        if (info.buildDisplay.isNotBlank()) {
+            appendLine("- **Build:** ${info.buildDisplay}")
+        }
+        if (!info.webViewPackage.isNullOrBlank()) {
+            val versionSuffix =
+                info.webViewVersion
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { " ($it)" }
+                    .orEmpty()
+            appendLine("- **WebView:** ${info.webViewPackage}$versionSuffix")
+        }
+        appendLine("- **Locale:** ${info.appLocale} | **Theme:** ${info.themeMode} (DynamicColor=${info.dynamicColor})")
+        if (info.ignoringBatteryOptimizations != null) {
+            appendLine("- **Battery Optimization Ignored:** ${info.ignoringBatteryOptimizations}")
+        }
+        appendLine(
+            "- **WebApps:** ${info.activeWebAppCount} active (${info.sandboxedWebAppCount} sandboxed) | " +
+                "Global Adblock=${info.globalAdblockEnabled}, Biometric=${info.globalBiometricEnabled}",
+        )
+    }
 
     /**
      * Detects common OEM skin / custom ROM version strings from standard system properties.
