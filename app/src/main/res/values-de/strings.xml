@@ -91,6 +91,11 @@
     <string name="icon_not_found">Icon konnte nicht geladen werden.</string>
     <string name="privacy_policy">Datenschutzerklärung</string>
     <string name="keep_screen_awake">Standby verhindern</string>
+    <string name="screen_orientation">Bildschirmausrichtung</string>
+    <string name="screen_orientation_summary">Bildschirmausrichtung für diese Web-App festlegen</string>
+    <string name="screen_orientation_system">Systemstandard</string>
+    <string name="screen_orientation_portrait">Hochformat</string>
+    <string name="screen_orientation_landscape">Querformat</string>
     <string name="dialog_permission_camera_title">Kamerazugriff</string>
     <string name="dialog_permission_camera_txt">Möchten Sie dieser Web-App Zugriff auf Ihre Kamera gewähren? Sie können die Entscheidung jederzeit in den Web-App-Einstellungen ändern.</string>
     <string name="allow_camera_access">Kamerazugriff erlauben</string>
