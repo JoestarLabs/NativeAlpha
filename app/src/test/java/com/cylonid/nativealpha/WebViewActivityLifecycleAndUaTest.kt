@@ -924,6 +924,121 @@ class WebViewActivityLifecycleAndUaTest {
     }
 
     @Test
+    fun testWebAppDataProviderEnablePermissionUpdatesTargetWithoutClobberingOtherAppOrientation() {
+        val dm = DataManager.getInstance()
+        dm.settings.globalWebApp.screenOrientation = com.cylonid.nativealpha.model.ScreenOrientation.PORTRAIT.id
+        dm.websites.clear()
+        dm.websites.add(
+            WebApp("https://app-a.example", 0, Const.getDefaultAdBlockConfig()).apply {
+                title = "App A"
+                isOverrideGlobalSettings = true
+                screenOrientation = com.cylonid.nativealpha.model.ScreenOrientation.LANDSCAPE.id
+            },
+        )
+        dm.websites.add(
+            WebApp("https://app-b.example", 1, Const.getDefaultAdBlockConfig()).apply {
+                title = "App B"
+                isOverrideGlobalSettings = false
+                isCameraPermission = false
+            },
+        )
+        dm.websites.add(
+            WebApp("https://deleted.example", 2, Const.getDefaultAdBlockConfig()).apply {
+                title = "Deleted App"
+                isActiveEntry = false
+                isCameraPermission = false
+            },
+        )
+        dm.saveGlobalSettings()
+        dm.saveWebAppData()
+
+        Robolectric
+            .buildContentProvider(com.cylonid.nativealpha.model.WebAppDataProvider::class.java)
+            .create("${context.packageName}.dataprovider")
+
+        val cameraExtras =
+            android.os.Bundle().apply {
+                putString(
+                    com.cylonid.nativealpha.model.WebAppDataProvider.KEY_PERMISSION,
+                    com.cylonid.nativealpha.model.WebAppDataProvider.PERMISSION_CAMERA,
+                )
+            }
+        val activeResult =
+            context.contentResolver.call(
+                com.cylonid.nativealpha.model.WebAppDataProvider
+                    .getContentUri(context),
+                com.cylonid.nativealpha.model.WebAppDataProvider.METHOD_ENABLE_PERMISSION,
+                "1",
+                cameraExtras,
+            )
+        assertNotNull(activeResult)
+        assertTrue(
+            activeResult!!.getBoolean(
+                com.cylonid.nativealpha.model.WebAppDataProvider.KEY_PERSISTED,
+                false,
+            ),
+        )
+
+        val deletedResult =
+            context.contentResolver.call(
+                com.cylonid.nativealpha.model.WebAppDataProvider
+                    .getContentUri(context),
+                com.cylonid.nativealpha.model.WebAppDataProvider.METHOD_ENABLE_PERMISSION,
+                "2",
+                cameraExtras,
+            )
+        assertNotNull(deletedResult)
+        assertFalse(
+            deletedResult!!.getBoolean(
+                com.cylonid.nativealpha.model.WebAppDataProvider.KEY_PERSISTED,
+                true,
+            ),
+        )
+
+        val invalidExtras =
+            android.os.Bundle().apply {
+                putString(
+                    com.cylonid.nativealpha.model.WebAppDataProvider.KEY_PERMISSION,
+                    "unknown_permission",
+                )
+            }
+        val invalidResult =
+            context.contentResolver.call(
+                com.cylonid.nativealpha.model.WebAppDataProvider
+                    .getContentUri(context),
+                com.cylonid.nativealpha.model.WebAppDataProvider.METHOD_ENABLE_PERMISSION,
+                "1",
+                invalidExtras,
+            )
+        assertNotNull(invalidResult)
+        assertFalse(
+            invalidResult!!.getBoolean(
+                com.cylonid.nativealpha.model.WebAppDataProvider.KEY_PERSISTED,
+                true,
+            ),
+        )
+
+        dm.loadAppData()
+        val appA = dm.getWebAppIgnoringGlobalOverride(0, true)
+        assertEquals(
+            com.cylonid.nativealpha.model.ScreenOrientation.LANDSCAPE.id,
+            appA.screenOrientation,
+        )
+        val appB = dm.getWebAppIgnoringGlobalOverride(1, true)
+        assertTrue(appB.isCameraPermission)
+        assertTrue(appB.isOverrideGlobalSettings)
+        assertEquals(
+            com.cylonid.nativealpha.model.ScreenOrientation.PORTRAIT.id,
+            appB.screenOrientation,
+        )
+        val deletedApp = dm.getWebAppIgnoringGlobalOverride(2, true)
+        assertFalse(deletedApp.isCameraPermission)
+
+        dm.settings.globalWebApp.screenOrientation = com.cylonid.nativealpha.model.ScreenOrientation.SYSTEM.id
+        dm.saveGlobalSettings()
+    }
+
+    @Test
     fun testPersistHttpAllowanceSyncsInMemoryCacheWhenProviderPersistsRemotely() {
         val dm = DataManager.getInstance()
         dm.settings.globalWebApp.isUseContainer = true

@@ -122,7 +122,6 @@ import com.cylonid.nativealpha.ui.components.SettingsSwitchItem
 import com.cylonid.nativealpha.util.Const
 import com.cylonid.nativealpha.util.DateUtils
 import com.cylonid.nativealpha.util.DebugInfoFormatter
-import com.cylonid.nativealpha.util.ProcessUtils
 import com.cylonid.nativealpha.util.ShortcutIconUtils
 import com.cylonid.nativealpha.util.WebViewLauncher
 import kotlinx.coroutines.Dispatchers
@@ -177,8 +176,22 @@ fun WebAppSettingsScreen(
         val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         if (isGlobalWebApp) {
             if (activityManager != null) {
-                ProcessUtils.closeAllWebAppsAndProcesses(activityManager)
-                WebViewLauncher.clearAllSandboxSlotOwners(context)
+                for (site in dataManager.websites) {
+                    if (site != null && !site.isOverrideGlobalSettings) {
+                        val candidateSlots =
+                            if (site.containerId != Const.NO_CONTAINER) {
+                                setOf(site.containerId)
+                            } else {
+                                emptySet()
+                            }
+                        WebViewLauncher.closeAndClearSandboxSlotsForWebApp(
+                            context = context,
+                            webappId = site.ID,
+                            candidateSlots = candidateSlots,
+                            activityManager = activityManager,
+                        )
+                    }
+                }
             }
             val draftToSave = currentDraft.deepCopy().apply { containerId = Const.NO_CONTAINER }
             currentDraft.containerId = Const.NO_CONTAINER
