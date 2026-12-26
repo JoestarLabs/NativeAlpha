@@ -92,7 +92,7 @@ class WebViewActivityOrientationTest {
     }
 
     @Test
-    fun testExitingFullscreenCustomViewPreservesConfiguredLandscapeOrientation() {
+    fun testExitingFullscreenCustomViewRestoresConfiguredOrientation() {
         val dm = DataManager.getInstance()
         dm.websites[0].screenOrientation = ScreenOrientation.LANDSCAPE.id
         dm.saveWebAppData()
@@ -108,6 +108,7 @@ class WebViewActivityOrientationTest {
 
         val customView = View(activity)
         val callback = WebChromeClient.CustomViewCallback {}
+        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
         chromeClient!!.onShowCustomView(customView, callback)
         activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         chromeClient.onHideCustomView()

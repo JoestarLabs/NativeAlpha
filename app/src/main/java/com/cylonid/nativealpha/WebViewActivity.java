@@ -145,10 +145,11 @@ public class WebViewActivity extends AppCompatActivity
 		final String[] androidPermissions;
 		final int requestCode;
 		final String webkitResource;
+		final String permissionKey;
 		final PermissionGrantedCallback successCallback;
 
 		PendingWebResource(int titleRes, int messageRes, java.util.function.BooleanSupplier isAllowed,
-				String[] androidPermissions, int requestCode, String webkitResource,
+				String[] androidPermissions, int requestCode, String webkitResource, String permissionKey,
 				PermissionGrantedCallback successCallback) {
 			this.titleRes = titleRes;
 			this.messageRes = messageRes;
@@ -156,6 +157,7 @@ public class WebViewActivity extends AppCompatActivity
 			this.androidPermissions = androidPermissions;
 			this.requestCode = requestCode;
 			this.webkitResource = webkitResource;
+			this.permissionKey = permissionKey;
 			this.successCallback = successCallback;
 		}
 	}
@@ -1338,10 +1340,47 @@ public class WebViewActivity extends AppCompatActivity
 		void execute();
 	}
 
-	private void enablePermissionBoolOnWebApp(PermissionGrantedCallback successCallback) {
-		webapp.setOverrideGlobalSettings(true);
-		successCallback.execute();
-		DataManager.getInstance().replaceWebApp(webapp);
+	private void enablePermissionBoolOnWebApp(@NonNull String permission, PermissionGrantedCallback successCallback) {
+		boolean persisted = false;
+		Bundle extras = new Bundle();
+		extras.putString(WebAppDataProvider.KEY_PERMISSION, permission);
+		try {
+			Bundle result = getContentResolver().call(WebAppDataProvider.getContentUri(this),
+					WebAppDataProvider.METHOD_ENABLE_PERMISSION, String.valueOf(webappID), extras);
+			if (result != null) {
+				persisted = result.getBoolean(WebAppDataProvider.KEY_PERSISTED, false);
+			} else if (!isSandboxProcess()) {
+				persisted = DataManager.getInstance().enablePermissionAndPersist(webappID, permission);
+			}
+		} catch (IllegalArgumentException e) {
+			if (!isSandboxProcess()) {
+				persisted = DataManager.getInstance().enablePermissionAndPersist(webappID, permission);
+			} else {
+				Timber.w(e, "Failed to persist permission %s via main-process provider", permission);
+			}
+		}
+		if (persisted) {
+			WebApp cachedStored = DataManager.getInstance().getWebAppIgnoringGlobalOverride(webappID, true);
+			if (cachedStored != null) {
+				if (!cachedStored.isOverrideGlobalSettings() && webapp != null) {
+					cachedStored.copySettings(webapp);
+				}
+				if (WebAppDataProvider.PERMISSION_LOCATION.equals(permission)) {
+					cachedStored.setAllowLocationAccess(true);
+				} else if (WebAppDataProvider.PERMISSION_CAMERA.equals(permission)) {
+					cachedStored.setCameraPermission(true);
+				} else if (WebAppDataProvider.PERMISSION_MICROPHONE.equals(permission)) {
+					cachedStored.setMicrophonePermission(true);
+				} else if (WebAppDataProvider.PERMISSION_DRM.equals(permission)) {
+					cachedStored.setDrmAllowed(true);
+				}
+				cachedStored.setOverrideGlobalSettings(true);
+			}
+		}
+		if (webapp != null) {
+			webapp.setOverrideGlobalSettings(true);
+			successCallback.execute();
+		}
 		restoreCacheModeIfNeeded(wv);
 		wv.reload();
 	}
@@ -1349,14 +1388,16 @@ public class WebViewActivity extends AppCompatActivity
 	@Override
 	public void onPermissionsGranted(int requestCode, @NonNull List<String> list) {
 		if (requestCode == Const.PERMISSION_RC_LOCATION) {
-			enablePermissionBoolOnWebApp(() -> webapp.setAllowLocationAccess(true));
+			enablePermissionBoolOnWebApp(WebAppDataProvider.PERMISSION_LOCATION,
+					() -> webapp.setAllowLocationAccess(true));
 			this.handleGeoPermissionCallback(true);
 		}
 		if (requestCode == Const.PERMISSION_CAMERA) {
-			enablePermissionBoolOnWebApp(() -> webapp.setCameraPermission(true));
+			enablePermissionBoolOnWebApp(WebAppDataProvider.PERMISSION_CAMERA, () -> webapp.setCameraPermission(true));
 		}
 		if (requestCode == Const.PERMISSION_AUDIO) {
-			enablePermissionBoolOnWebApp(() -> webapp.setMicrophonePermission(true));
+			enablePermissionBoolOnWebApp(WebAppDataProvider.PERMISSION_MICROPHONE,
+					() -> webapp.setMicrophonePermission(true));
 		}
 		if ((requestCode == Const.PERMISSION_CAMERA || requestCode == Const.PERMISSION_AUDIO)
 				&& pendingWebPermissionRequest != null && pendingWebOsToken == pendingWebPermissionToken
@@ -1479,7 +1520,7 @@ public class WebViewActivity extends AppCompatActivity
 					if (token != pendingWebPermissionToken) {
 						return;
 					}
-					enablePermissionBoolOnWebApp(next.successCallback);
+					enablePermissionBoolOnWebApp(next.permissionKey, next.successCallback);
 					if (androidPermissionsMissing) {
 						pendingWebOsToken = token;
 						pendingWebOsRequestCode = next.requestCode;
@@ -1537,20 +1578,22 @@ public class WebViewActivity extends AppCompatActivity
 		if (requested.contains(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID)) {
 			pendingWebResourceQueue.add(new PendingWebResource(R.string.dialog_permission_drm_title,
 					R.string.dialog_permission_drm_txt, () -> webapp != null && webapp.isDrmAllowed(), new String[]{},
-					-1, PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID, () -> webapp.setDrmAllowed(true)));
+					-1, PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID, WebAppDataProvider.PERMISSION_DRM,
+					() -> webapp.setDrmAllowed(true)));
 		}
 		if (requested.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) {
 			pendingWebResourceQueue.add(new PendingWebResource(R.string.dialog_permission_camera_title,
 					R.string.dialog_permission_camera_txt, () -> webapp != null && webapp.isCameraPermission(),
 					new String[]{Manifest.permission.CAMERA}, Const.PERMISSION_CAMERA,
-					PermissionRequest.RESOURCE_VIDEO_CAPTURE, () -> webapp.setCameraPermission(true)));
+					PermissionRequest.RESOURCE_VIDEO_CAPTURE, WebAppDataProvider.PERMISSION_CAMERA,
+					() -> webapp.setCameraPermission(true)));
 		}
 		if (requested.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) {
 			pendingWebResourceQueue.add(new PendingWebResource(R.string.dialog_permission_microphone_title,
 					R.string.dialog_permission_microphone_txt, () -> webapp != null && webapp.isMicrophonePermission(),
 					new String[]{Manifest.permission.RECORD_AUDIO, Manifest.permission.MODIFY_AUDIO_SETTINGS},
 					Const.PERMISSION_AUDIO, PermissionRequest.RESOURCE_AUDIO_CAPTURE,
-					() -> webapp.setMicrophonePermission(true)));
+					WebAppDataProvider.PERMISSION_MICROPHONE, () -> webapp.setMicrophonePermission(true)));
 		}
 		if (pendingWebResourceQueue.isEmpty()) {
 			pendingWebPermissionRequest.deny();
@@ -1581,7 +1624,8 @@ public class WebViewActivity extends AppCompatActivity
 			new AlertDialog.Builder(WebViewActivity.this).setTitle(R.string.dialog_permission_location_title)
 					.setMessage(R.string.dialog_permission_location_txt)
 					.setPositiveButton(android.R.string.ok, (dialog, id) -> {
-						enablePermissionBoolOnWebApp(() -> webapp.setAllowLocationAccess(true));
+						enablePermissionBoolOnWebApp(WebAppDataProvider.PERMISSION_LOCATION,
+								() -> webapp.setAllowLocationAccess(true));
 						if (androidPermissionsMissing) {
 							ActivityCompat
 									.requestPermissions(WebViewActivity.this,

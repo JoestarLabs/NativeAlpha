@@ -414,6 +414,44 @@ public class DataManager {
 		return true;
 	}
 
+	public synchronized boolean enablePermissionAndPersist(int webappId, String permission) {
+		if (permission == null) {
+			return false;
+		}
+		if (websites == null || websites.isEmpty()) {
+			loadAppData();
+		}
+		if (webappId < 0 || webappId >= websites.size()) {
+			return false;
+		}
+		WebApp stored = websites.get(webappId);
+		if (stored == null || !stored.isActiveEntry()) {
+			return false;
+		}
+		boolean recognized = WebAppDataProvider.PERMISSION_LOCATION.equals(permission)
+				|| WebAppDataProvider.PERMISSION_CAMERA.equals(permission)
+				|| WebAppDataProvider.PERMISSION_MICROPHONE.equals(permission)
+				|| WebAppDataProvider.PERMISSION_DRM.equals(permission);
+		if (!recognized) {
+			return false;
+		}
+		if (!stored.isOverrideGlobalSettings() && settings != null && settings.getGlobalWebApp() != null) {
+			stored.copySettings(settings.getGlobalWebApp());
+		}
+		if (WebAppDataProvider.PERMISSION_LOCATION.equals(permission)) {
+			stored.setAllowLocationAccess(true);
+		} else if (WebAppDataProvider.PERMISSION_CAMERA.equals(permission)) {
+			stored.setCameraPermission(true);
+		} else if (WebAppDataProvider.PERMISSION_MICROPHONE.equals(permission)) {
+			stored.setMicrophonePermission(true);
+		} else if (WebAppDataProvider.PERMISSION_DRM.equals(permission)) {
+			stored.setDrmAllowed(true);
+		}
+		stored.setOverrideGlobalSettings(true);
+		saveWebAppData();
+		return true;
+	}
+
 	public int getActiveWebsitesCount() {
 		int c = 0;
 		for (WebApp webapp : websites) {
