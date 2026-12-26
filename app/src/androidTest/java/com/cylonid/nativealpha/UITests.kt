@@ -25,7 +25,11 @@ import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.espresso.web.assertion.WebViewAssertions.webMatches
 import androidx.test.espresso.web.model.Atoms.getCurrentUrl
+import androidx.test.espresso.web.model.Atoms.getTitle
 import androidx.test.espresso.web.sugar.Web.onWebView
+import androidx.test.espresso.web.webdriver.DriverAtoms.findElement
+import androidx.test.espresso.web.webdriver.DriverAtoms.getText
+import androidx.test.espresso.web.webdriver.Locator
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.cylonid.nativealpha.model.DataManager
 import com.cylonid.nativealpha.model.GlobalSettings
@@ -246,7 +250,7 @@ class UITests {
     @Test
     fun launchWebViewAndVerifyPageLoading() {
         val localApp =
-            WebApp("file:///android_asset/errorSite/error_en.html", 0, 0).apply {
+            WebApp("file:///android_asset/ui_test_page.html", 0, 0).apply {
                 title = "Local Test Page"
                 isOverrideGlobalSettings = true
                 isAllowJs = true
@@ -262,7 +266,10 @@ class UITests {
             onView(withId(R.id.webview)).check(matches(isDisplayed()))
             onWebView(withId(R.id.webview))
                 .forceJavascriptEnabled()
-                .check(webMatches(getCurrentUrl(), containsString("error_en.html")))
+                .check(webMatches(getCurrentUrl(), containsString("ui_test_page.html")))
+                .check(webMatches(getTitle(), containsString("NativeAlpha UI Test Page")))
+                .withElement(findElement(Locator.ID, "test-heading"))
+                .check(webMatches(getText(), containsString("NativeAlpha Instrumented Test Fixture")))
         }
     }
 
