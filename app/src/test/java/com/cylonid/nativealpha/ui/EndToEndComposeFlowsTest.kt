@@ -297,8 +297,13 @@ class EndToEndComposeFlowsTest {
         assertFalse(dataManager.getWebApp(0).isAllowThirdPartyCookies)
     }
 
+    /**
+     * Verifies launching [WebViewActivity] from the Compose list and issuing the initial URL load
+     * request under Robolectric. Actual rendered DOM content is verified on Android by
+     * `UITests.launchWebViewAndVerifyPageLoading`.
+     */
     @Test
-    fun testLaunchWebViewAndVerifyPageLoadingEndToEnd() {
+    fun testLaunchWebViewAndVerifyLoadRequestEndToEnd() {
         val app =
             WebApp("https://example.com", 0, 0).apply {
                 title = "Example Site"
@@ -336,16 +341,20 @@ class EndToEndComposeFlowsTest {
         assertEquals(WebViewActivity::class.java.name, startedIntent?.component?.className)
         assertEquals(0, startedIntent?.getIntExtra(Const.INTENT_WEBAPPID, -1))
 
-        val activity =
+        val controller =
             Robolectric
                 .buildActivity(WebViewActivity::class.java, startedIntent)
                 .create()
                 .start()
                 .resume()
-                .get()
-        val wv = activity.findViewById<WebView>(R.id.webview)
-        assertNotNull(wv)
-        assertEquals(View.VISIBLE, wv.visibility)
-        assertEquals("https://example.com", Shadows.shadowOf(wv).lastLoadedUrl)
+        try {
+            val activity = controller.get()
+            val wv = activity.findViewById<WebView>(R.id.webview)
+            assertNotNull(wv)
+            assertEquals(View.VISIBLE, wv.visibility)
+            assertEquals("https://example.com", Shadows.shadowOf(wv).lastLoadedUrl)
+        } finally {
+            controller.destroy()
+        }
     }
 }
