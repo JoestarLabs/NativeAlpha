@@ -146,6 +146,13 @@ object DebugInfoFormatter {
         )
     }
 
+    private val CANONICAL_TIME_REGEX = Regex("^([01]\\d|2[0-3]):[0-5]\\d$")
+
+    internal fun sanitizeTime(raw: String?): String? {
+        val trimmed = raw?.trim() ?: return null
+        return trimmed.takeIf { CANONICAL_TIME_REGEX.matches(it) }
+    }
+
     /**
      * Collects a sanitized snapshot of [webApp]'s effective settings.
      * When [isGlobalTemplate] is false and [webApp].isOverrideGlobalSettings is false, values are taken from [globalTemplate].
@@ -154,6 +161,7 @@ object DebugInfoFormatter {
         webApp: WebApp,
         isGlobalTemplate: Boolean,
         globalTemplate: WebApp? = runCatching { DataManager.getInstance().settings.globalWebApp }.getOrNull(),
+        appWideClearCache: Boolean = runCatching { DataManager.getInstance().settings.isClearCache }.getOrDefault(false),
     ): WebAppDebugInfo {
         val effective =
             if (isGlobalTemplate || webApp.isOverrideGlobalSettings) {
@@ -161,6 +169,7 @@ object DebugInfoFormatter {
             } else {
                 globalTemplate ?: webApp
             }
+        val adblockSourceOwner = if (isGlobalTemplate) webApp else (globalTemplate ?: effective)
         return WebAppDebugInfo(
             isGlobalTemplate = isGlobalTemplate,
             overrideGlobalSettings = webApp.isOverrideGlobalSettings,
@@ -170,9 +179,9 @@ object DebugInfoFormatter {
             restorePage = effective.isRestorePage,
             allowJs = effective.isAllowJs,
             requestDesktop = effective.isRequestDesktop,
-            clearCache = effective.isClearCache,
+            clearCache = effective.isClearCache || appWideClearCache,
             useAdblock = effective.isUseAdblock,
-            adblockSourceCount = effective.adBlockSettings.size,
+            adblockSourceCount = adblockSourceOwner.adBlockSettings.size,
             sendSaveDataRequest = effective.isSendSavedataRequest,
             blockImages = effective.isBlockImages,
             allowHttp = effective.isAllowHttp,
@@ -184,8 +193,8 @@ object DebugInfoFormatter {
             forceDarkMode = effective.isForceDarkMode,
             forceDarkOnlyWhenSystemDark = effective.isForceDarkOnlyWhenSystemDark,
             useTimespanDarkMode = effective.isUseTimespanDarkMode,
-            timespanDarkModeBegin = effective.timespanDarkModeBegin,
-            timespanDarkModeEnd = effective.timespanDarkModeEnd,
+            timespanDarkModeBegin = sanitizeTime(effective.timespanDarkModeBegin),
+            timespanDarkModeEnd = sanitizeTime(effective.timespanDarkModeEnd),
             ignoreSslErrors = effective.isIgnoreSslErrors,
             showExpertSettings = effective.isShowExpertSettings,
             safeBrowsing = effective.isSafeBrowsing,
@@ -236,9 +245,9 @@ object DebugInfoFormatter {
                 }
             val darkModeTimespan =
                 if (webAppInfo.useTimespanDarkMode) {
-                    val begin = webAppInfo.timespanDarkModeBegin.orEmpty()
-                    val end = webAppInfo.timespanDarkModeEnd.orEmpty()
-                    if (begin.isNotBlank() || end.isNotBlank()) "true ($begin-$end)" else "true"
+                    val begin = sanitizeTime(webAppInfo.timespanDarkModeBegin)
+                    val end = sanitizeTime(webAppInfo.timespanDarkModeEnd)
+                    if (begin != null && end != null) "true ($begin-$end)" else "true"
                 } else {
                     "false"
                 }

@@ -383,11 +383,15 @@ class WebAppSettingsScreenTest {
     }
 
     @Test
-    fun testCopyGlobalWebAppDebugInfoIsDisplayed() {
-        val globalId =
-            DataManager
-                .getInstance()
-                .settings.globalWebApp.ID
+    fun testCopyGlobalWebAppDebugInfoCopiesGlobalScopeAndDraftFlags() {
+        val dm = DataManager.getInstance()
+        dm.settings.globalWebApp.isAllowJs = true
+        dm.settings.globalWebApp.isUseAdblock = false
+        val globalId = dm.settings.globalWebApp.ID
+
+        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("clear", ""))
+
         composeTestRule.setContent {
             NativeAlphaTheme {
                 WebAppSettingsScreen(
@@ -397,7 +401,39 @@ class WebAppSettingsScreenTest {
             }
         }
 
+        val adblockTitle = context.getString(R.string.enable_adblock_experimental)
+        val adblockToggle = composeTestRule.onNodeWithText(adblockTitle).performScrollTo()
+        adblockToggle.assertIsOff()
+        adblockToggle.performClick()
+        adblockToggle.assertIsOn()
+
         val copyGlobalTitle = context.getString(R.string.copy_global_web_app_debug_info)
-        composeTestRule.onNodeWithText(copyGlobalTitle).performScrollTo().assertIsDisplayed()
+        val copyNode = composeTestRule.onNodeWithText(copyGlobalTitle).performScrollTo()
+        copyNode.assertIsDisplayed()
+        copyNode.assertIsEnabled()
+        copyNode.performClick()
+
+        composeTestRule.waitUntil(timeoutMillis = 5000) {
+            val text =
+                clipboard
+                    ?.primaryClip
+                    ?.getItemAt(0)
+                    ?.text
+                    ?.toString()
+                    .orEmpty()
+            text.contains("<details>")
+        }
+
+        val copied =
+            clipboard
+                ?.primaryClip
+                ?.getItemAt(0)
+                ?.text
+                ?.toString()
+                .orEmpty()
+        org.junit.Assert.assertTrue(copied.contains("Native Alpha Global Web App Debug Info"))
+        org.junit.Assert.assertTrue(copied.contains("Global Web App Template"))
+        org.junit.Assert.assertFalse(copied.contains("Inheriting Global Web App Settings"))
+        org.junit.Assert.assertTrue(copied.contains("Global Adblock=true"))
     }
 }

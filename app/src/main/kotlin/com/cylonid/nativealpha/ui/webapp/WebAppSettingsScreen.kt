@@ -909,15 +909,26 @@ fun WebAppSettingsScreen(
                     onClick = {
                         val webAppSnapshot = webapp.deepCopy()
                         val globalSnapshot = dataManager.settings.globalWebApp.deepCopy()
+                        val appWideClearCache = dataManager.settings.isClearCache
                         coroutineScope.launch {
                             val debugText =
                                 withContext(Dispatchers.IO) {
-                                    val envInfo = DebugInfoFormatter.collect(context)
+                                    val collectedEnv = DebugInfoFormatter.collect(context)
+                                    val envInfo =
+                                        if (isGlobalWebApp) {
+                                            collectedEnv.copy(
+                                                globalAdblockEnabled = webAppSnapshot.isUseAdblock,
+                                                globalBiometricEnabled = webAppSnapshot.isBiometricProtection,
+                                            )
+                                        } else {
+                                            collectedEnv
+                                        }
                                     val webAppInfo =
                                         DebugInfoFormatter.collectWebApp(
                                             webApp = webAppSnapshot,
                                             isGlobalTemplate = isGlobalWebApp,
                                             globalTemplate = globalSnapshot,
+                                            appWideClearCache = appWideClearCache,
                                         )
                                     DebugInfoFormatter.formatWebApp(envInfo, webAppInfo)
                                 }

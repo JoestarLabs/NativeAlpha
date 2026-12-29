@@ -242,6 +242,16 @@ class DebugInfoFormatterTest {
     @Test
     fun testCollectAndFormatWebAppWithOverridesOmitsPii() {
         val envInfo = DebugInfoFormatter.collect(context) { null }
+        val global =
+            WebApp("about:blank", Int.MAX_VALUE, 0).apply {
+                adBlockSettings =
+                    mutableListOf(
+                        com.cylonid.nativealpha.model
+                            .AdblockConfig("GlobalList1", "https://lists.example/global1.txt"),
+                        com.cylonid.nativealpha.model
+                            .AdblockConfig("GlobalList2", "https://lists.example/global2.txt"),
+                    )
+            }
         val app =
             WebApp("https://private-bank.example/account", 1, 0).apply {
                 title = "My Private Bank"
@@ -264,7 +274,13 @@ class DebugInfoFormatterTest {
                 containerId = 3
             }
 
-        val webAppInfo = DebugInfoFormatter.collectWebApp(app, isGlobalTemplate = false, globalTemplate = null)
+        val webAppInfo =
+            DebugInfoFormatter.collectWebApp(
+                app,
+                isGlobalTemplate = false,
+                globalTemplate = global,
+                appWideClearCache = false,
+            )
         val formatted = DebugInfoFormatter.formatWebApp(envInfo, webAppInfo)
 
         assertTrue(formatted.startsWith("<details>\n<summary>Native Alpha Web App Debug Info"))
@@ -273,7 +289,7 @@ class DebugInfoFormatterTest {
         assertTrue(formatted.contains("### Web App Settings"))
         assertTrue(formatted.contains("- **Scope:** Per-app overrides enabled"))
         assertTrue(formatted.contains("**JavaScript:** false"))
-        assertTrue(formatted.contains("**Adblock:** true (sources: 1)"))
+        assertTrue(formatted.contains("**Adblock:** true (sources: 2)"))
         assertTrue(formatted.contains("Custom User-Agent=true (configured=true)"))
         assertTrue(formatted.contains("Autoreload=true (30s)"))
         assertTrue(formatted.contains("Timespan=true (21:30-07:00)"))
@@ -282,7 +298,60 @@ class DebugInfoFormatterTest {
         assertFalse(formatted.contains("My Private Bank"))
         assertFalse(formatted.contains("CustomSecretAgent/9.9"))
         assertFalse(formatted.contains("SecretList"))
+        assertFalse(formatted.contains("GlobalList1"))
         assertFalse(formatted.contains("lists.example"))
+    }
+
+    @Test
+    fun testCollectWebAppIncludesAppWideClearCachePolicy() {
+        val envInfo = DebugInfoFormatter.collect(context) { null }
+        val app =
+            WebApp("https://example.com", 1, 0).apply {
+                isOverrideGlobalSettings = true
+                isClearCache = false
+            }
+
+        val webAppInfo =
+            DebugInfoFormatter.collectWebApp(
+                app,
+                isGlobalTemplate = false,
+                globalTemplate = null,
+                appWideClearCache = true,
+            )
+        val formatted = DebugInfoFormatter.formatWebApp(envInfo, webAppInfo)
+
+        assertTrue(webAppInfo.clearCache)
+        assertTrue(formatted.contains("Clear Cache on Exit=true"))
+    }
+
+    @Test
+    fun testCollectAndFormatWebAppSanitizesInvalidDarkModeTimespan() {
+        val envInfo = DebugInfoFormatter.collect(context) { null }
+        val app =
+            WebApp("https://example.com", 1, 0).apply {
+                isOverrideGlobalSettings = true
+                isUseTimespanDarkMode = true
+                timespanDarkModeBegin = "</details>\nsecret"
+                timespanDarkModeEnd = "25:99"
+            }
+
+        val webAppInfo =
+            DebugInfoFormatter.collectWebApp(
+                app,
+                isGlobalTemplate = false,
+                globalTemplate = null,
+                appWideClearCache = false,
+            )
+        val formatted = DebugInfoFormatter.formatWebApp(envInfo, webAppInfo)
+
+        assertNull(webAppInfo.timespanDarkModeBegin)
+        assertNull(webAppInfo.timespanDarkModeEnd)
+        assertTrue(formatted.contains("Timespan=true"))
+        assertFalse(formatted.contains("Timespan=true ("))
+        assertFalse(formatted.contains("secret"))
+        assertFalse(formatted.contains("25:99"))
+        assertEquals("07:05", DebugInfoFormatter.sanitizeTime(" 07:05 "))
+        assertNull(DebugInfoFormatter.sanitizeTime("7:05"))
     }
 
     @Test
