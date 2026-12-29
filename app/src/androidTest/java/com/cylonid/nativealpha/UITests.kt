@@ -5,6 +5,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -13,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
@@ -291,6 +293,45 @@ class UITests {
 
             onView(withText(R.string.no_https_dialog_title)).check(matches(isDisplayed()))
             onView(withText(android.R.string.cancel)).perform(click())
+        }
+    }
+
+    @Test
+    fun editWebAppLabelAndVerifySavedInList() {
+        val app =
+            WebApp("https://example.com", 0, 0).apply {
+                title = "Example"
+            }
+        resetAppState(listOf(app))
+
+        ActivityScenario.launch(MainActivity::class.java).use {
+            composeTestRule
+                .onNodeWithText("Example")
+                .assertIsDisplayed()
+
+            composeTestRule
+                .onNodeWithContentDescription(context.getString(R.string.open_settings))
+                .performClick()
+
+            composeTestRule
+                .onNode(hasText(context.getString(R.string.label)) and hasSetTextAction())
+                .performScrollTo()
+                .performTextReplacement("My Renamed App")
+
+            composeTestRule
+                .onNodeWithText(context.getString(R.string.save))
+                .performClick()
+
+            composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+                DataManager
+                    .getInstance()
+                    .getWebAppIgnoringGlobalOverride(0, true)
+                    ?.title == "My Renamed App"
+            }
+
+            composeTestRule
+                .onNodeWithText("My Renamed App")
+                .assertIsDisplayed()
         }
     }
 }

@@ -6,10 +6,15 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import com.cylonid.nativealpha.R
 import com.cylonid.nativealpha.model.DataManager
@@ -17,6 +22,8 @@ import com.cylonid.nativealpha.model.WebApp
 import com.cylonid.nativealpha.ui.theme.NativeAlphaTheme
 import com.cylonid.nativealpha.util.Const
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -328,5 +335,151 @@ class WebAppSettingsScreenTest {
         composeTestRule.waitForIdle()
         val suffix = viewModel.draftWebApp?.dataDirSuffix
         assertEquals(true, suffix?.startsWith("webapp_0_"))
+    }
+
+    @Test
+    fun testSaveButtonPersistsEditedLabelAndNavigatesBack() {
+        val viewModel = WebAppSettingsViewModel()
+        var navigatedBack = false
+
+        composeTestRule.setContent {
+            NativeAlphaTheme {
+                WebAppSettingsScreen(
+                    webappId = testWebAppId,
+                    onNavigateBack = { navigatedBack = true },
+                    viewModel = viewModel,
+                )
+            }
+        }
+
+        val saveBtn = composeTestRule.onNodeWithText(context.getString(R.string.save))
+        saveBtn.assertIsDisplayed()
+        saveBtn.assertIsNotEnabled()
+
+        val labelField =
+            composeTestRule.onNode(
+                hasText(context.getString(R.string.label)) and hasSetTextAction(),
+            )
+        labelField.performTextReplacement("  My Custom Label  ")
+        composeTestRule.waitForIdle()
+
+        saveBtn.assertIsEnabled()
+        saveBtn.performClick()
+        composeTestRule.waitForIdle()
+
+        assertTrue(navigatedBack)
+        assertFalse(viewModel.isDirty)
+
+        DataManager.getInstance().loadAppData()
+        assertEquals(
+            "My Custom Label",
+            DataManager.getInstance().getWebAppIgnoringGlobalOverride(testWebAppId, true).title,
+        )
+    }
+
+    @Test
+    fun testBackButtonSavesEditedLabelSynchronouslyBeforeNavigatingBack() {
+        val viewModel = WebAppSettingsViewModel()
+        var titleAtNavigateBack: String? = null
+
+        composeTestRule.setContent {
+            NativeAlphaTheme {
+                WebAppSettingsScreen(
+                    webappId = testWebAppId,
+                    onNavigateBack = {
+                        titleAtNavigateBack =
+                            DataManager
+                                .getInstance()
+                                .getWebAppIgnoringGlobalOverride(testWebAppId, true)
+                                ?.title
+                    },
+                    viewModel = viewModel,
+                )
+            }
+        }
+
+        composeTestRule
+            .onNode(hasText(context.getString(R.string.label)) and hasSetTextAction())
+            .performTextReplacement("Back Saved Label")
+        composeTestRule.waitForIdle()
+
+        composeTestRule
+            .onNodeWithContentDescription(context.getString(R.string.back))
+            .performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals("Back Saved Label", titleAtNavigateBack)
+    }
+
+    @Test
+    fun testBlankStartUrlDisablesSaveAndPreservesOriginalUrlOnAutoSave() {
+        val viewModel = WebAppSettingsViewModel()
+        var navigatedBack = false
+
+        composeTestRule.setContent {
+            NativeAlphaTheme {
+                WebAppSettingsScreen(
+                    webappId = testWebAppId,
+                    onNavigateBack = { navigatedBack = true },
+                    viewModel = viewModel,
+                )
+            }
+        }
+
+        val urlField =
+            composeTestRule.onNode(
+                hasText(context.getString(R.string.start_url)) and hasSetTextAction(),
+            )
+        urlField.performTextReplacement("   ")
+        composeTestRule.waitForIdle()
+
+        composeTestRule
+            .onNodeWithText(context.getString(R.string.save))
+            .assertIsNotEnabled()
+
+        composeTestRule
+            .onNodeWithContentDescription(context.getString(R.string.back))
+            .performClick()
+        composeTestRule.waitForIdle()
+
+        assertTrue(navigatedBack)
+        assertEquals(
+            "https://example.com",
+            DataManager.getInstance().getWebAppIgnoringGlobalOverride(testWebAppId, true).baseUrl,
+        )
+    }
+
+    @Test
+    fun testImeDoneSavesLabelAndShowsConfirmationWithoutExiting() {
+        val viewModel = WebAppSettingsViewModel()
+        var navigatedBack = false
+
+        composeTestRule.setContent {
+            NativeAlphaTheme {
+                WebAppSettingsScreen(
+                    webappId = testWebAppId,
+                    onNavigateBack = { navigatedBack = true },
+                    viewModel = viewModel,
+                )
+            }
+        }
+
+        val labelField =
+            composeTestRule.onNode(
+                hasText(context.getString(R.string.label)) and hasSetTextAction(),
+            )
+        labelField.performTextReplacement("IME Saved")
+        labelField.performImeAction()
+        composeTestRule.waitForIdle()
+
+        assertFalse(navigatedBack)
+        assertFalse(viewModel.isDirty)
+        assertEquals(
+            "IME Saved",
+            DataManager.getInstance().getWebAppIgnoringGlobalOverride(testWebAppId, true).title,
+        )
+        composeTestRule
+            .onNodeWithText(context.getString(R.string.settings_saved))
+            .assertIsDisplayed()
     }
 }

@@ -21,6 +21,7 @@ data class WebAppListUiState(
     val isSearchActive: Boolean = false,
     val isLoading: Boolean = false,
     val lastDeletedWebApp: Triple<WebApp, Int, Bitmap?>? = null,
+    val dataVersion: Long = 0L,
 )
 
 class WebAppListViewModel(
@@ -34,12 +35,13 @@ class WebAppListViewModel(
     }
 
     fun loadWebApps() {
-        val active = dataManager.activeWebsites.sortedBy { it.order }
+        val active = dataManager.activeWebsites.sortedBy { it.order }.map { it.deepCopy() }
         _uiState.update { current ->
             current.copy(
                 allWebApps = active,
                 filteredWebApps = filterList(active, current.searchQuery),
                 isLoading = false,
+                dataVersion = current.dataVersion + 1,
             )
         }
     }
@@ -119,16 +121,20 @@ class WebAppListViewModel(
         }
         dataManager.saveWebAppData()
 
+        val activeSnapshots = updatedActive.map { it.deepCopy() }
+        val deletedSnapshot = webApp.deepCopy()
+
         _uiState.update { current ->
             current.copy(
-                allWebApps = updatedActive,
-                filteredWebApps = filterList(updatedActive, current.searchQuery),
+                allWebApps = activeSnapshots,
+                filteredWebApps = filterList(activeSnapshots, current.searchQuery),
                 lastDeletedWebApp =
                     if (originalIndex >= 0) {
-                        Triple(webApp, originalIndex, cachedIcon)
+                        Triple(deletedSnapshot, originalIndex, cachedIcon)
                     } else {
                         null
                     },
+                dataVersion = current.dataVersion + 1,
             )
         }
     }

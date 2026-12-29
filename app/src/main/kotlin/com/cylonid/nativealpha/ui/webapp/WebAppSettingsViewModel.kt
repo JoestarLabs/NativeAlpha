@@ -37,4 +37,12 @@ class WebAppSettingsViewModel : ViewModel() {
     fun markSaved() {
         isDirty = false
     }
+
+    fun syncSavedTitle(newTitle: String) {
+        val current = draftWebApp ?: return
+        if (current.title == newTitle) return
+        val updated = WebApp(current)
+        updated.title = newTitle
+        draftWebApp = updated
+    }
 }
