@@ -1,30 +1,57 @@
 package com.cylonid.nativealpha
 
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.cylonid.nativealpha.helper.AdblockLifecycleHelper
 import com.cylonid.nativealpha.helper.AdblockProviderApiHelper
 import com.cylonid.nativealpha.model.AdblockConfig
 import io.github.edsuns.adfilter.AdFilter
+import org.junit.After
 import org.junit.Assert
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.mockito.Mockito.mock
-import org.mockito.junit.MockitoJUnitRunner
 
-@RunWith(MockitoJUnitRunner::class)
+@RunWith(AndroidJUnit4::class)
 class AdblockProviderApiHelperTest {
     private lateinit var adblockProviderApiHelper: AdblockProviderApiHelper
     private lateinit var adFilterProvider: AdFilter
 
-    @Before
-    fun setUp() {
-        adFilterProvider = AdFilter.create(mock())
-        adblockProviderApiHelper = AdblockProviderApiHelper(adFilterProvider)
+    private fun runOnMainSync(block: () -> Unit) {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(block)
     }
 
-    private fun getActiveUrls(): List<String> =
-        adFilterProvider.viewModel.filters.value
-            ?.values
-            ?.map { it.url } ?: emptyList()
+    @Before
+    fun setUp() {
+        val appContext = ApplicationProvider.getApplicationContext<Context>()
+        runOnMainSync {
+            adFilterProvider = AdblockLifecycleHelper.initAdFilter(appContext)
+            adblockProviderApiHelper = AdblockProviderApiHelper(adFilterProvider)
+            adblockProviderApiHelper.synchronizeAdblockProviderWithSettings(emptyList())
+        }
+    }
+
+    @After
+    fun tearDown() {
+        if (::adblockProviderApiHelper.isInitialized) {
+            runOnMainSync {
+                adblockProviderApiHelper.synchronizeAdblockProviderWithSettings(emptyList())
+            }
+        }
+    }
+
+    private fun getActiveUrls(): List<String> {
+        var urls: List<String> = emptyList()
+        runOnMainSync {
+            urls =
+                adFilterProvider.viewModel.filters.value
+                    ?.values
+                    ?.map { it.url } ?: emptyList()
+        }
+        return urls
+    }
 
     @Test
     fun shouldInitEmptyRuntimeConfig() {
@@ -33,25 +60,39 @@ class AdblockProviderApiHelperTest {
                 AdblockConfig("Test", "https://someendpoint.xyzabc"),
                 AdblockConfig("Test2", "https://someendpoint.xyzdef"),
             )
-        adblockProviderApiHelper.synchronizeAdblockProviderWithSettings(ourConfig)
+        var activeUrls: List<String> = emptyList()
+        runOnMainSync {
+            adblockProviderApiHelper.synchronizeAdblockProviderWithSettings(ourConfig)
+            activeUrls =
+                adFilterProvider.viewModel.filters.value
+                    ?.values
+                    ?.map { it.url } ?: emptyList()
+        }
         Assert.assertEquals(
             listOf("https://someendpoint.xyzabc", "https://someendpoint.xyzdef"),
-            getActiveUrls(),
+            activeUrls,
         )
     }
 
     @Test
     fun shouldAddToExistingRuntimeConfig() {
-        adFilterProvider.viewModel.addFilter("Test", "https://someendpoint.xyzabc")
         val ourConfig =
             listOf(
                 AdblockConfig("Test", "https://someendpoint.xyzabc"),
                 AdblockConfig("Test2", "https://someendpoint.xyzdef"),
             )
-        adblockProviderApiHelper.synchronizeAdblockProviderWithSettings(ourConfig)
+        var activeUrls: List<String> = emptyList()
+        runOnMainSync {
+            adFilterProvider.viewModel.addFilter("Test", "https://someendpoint.xyzabc")
+            adblockProviderApiHelper.synchronizeAdblockProviderWithSettings(ourConfig)
+            activeUrls =
+                adFilterProvider.viewModel.filters.value
+                    ?.values
+                    ?.map { it.url } ?: emptyList()
+        }
         Assert.assertEquals(
             listOf("https://someendpoint.xyzabc", "https://someendpoint.xyzdef"),
-            getActiveUrls(),
+            activeUrls,
         )
     }
 
@@ -62,9 +103,10 @@ class AdblockProviderApiHelperTest {
                 AdblockConfig("Test", "https://someendpoint.xyzabc"),
                 AdblockConfig("Test2", "https://someendpoint.xyzdef"),
             )
-        adblockProviderApiHelper.synchronizeAdblockProviderWithSettings(ourConfig)
-
-        adblockProviderApiHelper.synchronizeAdblockProviderWithSettings(emptyList())
+        runOnMainSync {
+            adblockProviderApiHelper.synchronizeAdblockProviderWithSettings(ourConfig)
+            adblockProviderApiHelper.synchronizeAdblockProviderWithSettings(emptyList())
+        }
         Assert.assertEquals(
             emptyList<String>(),
             getActiveUrls(),
