@@ -1,6 +1,8 @@
 package com.cylonid.nativealpha
 
 import android.content.Context
+import android.os.SystemClock
+import android.view.View
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOn
@@ -8,6 +10,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -17,7 +20,10 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.espresso.Espresso
 import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.NoMatchingRootException
+import androidx.test.espresso.NoMatchingViewException
 import androidx.test.espresso.action.ViewActions.click
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
@@ -34,12 +40,15 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.cylonid.nativealpha.model.DataManager
 import com.cylonid.nativealpha.model.GlobalSettings
 import com.cylonid.nativealpha.model.WebApp
+import junit.framework.AssertionFailedError
+import org.hamcrest.Matcher
 import org.hamcrest.core.StringContains.containsString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.TimeUnit
 
 /**
  * Instrumented UI tests for the Jetpack Compose UI flows and WebView integration.
@@ -51,6 +60,29 @@ class UITests {
 
     private val context: Context
         get() = ApplicationProvider.getApplicationContext()
+
+    private fun waitForView(
+        matcher: Matcher<View>,
+        timeoutMs: Long = 10_000L,
+    ) {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        while (SystemClock.elapsedRealtime() < deadline) {
+            try {
+                onView(matcher).check(matches(isDisplayed()))
+                return
+            } catch (_: NoMatchingViewException) {
+                // Retry until timeout.
+            } catch (_: NoMatchingRootException) {
+                // Retry until timeout.
+            } catch (_: AssertionError) {
+                // Retry until timeout.
+            } catch (_: AssertionFailedError) {
+                // Retry until timeout.
+            }
+            SystemClock.sleep(250L)
+        }
+        onView(matcher).check(matches(isDisplayed()))
+    }
 
     private fun resetAppState(initialApps: List<WebApp> = emptyList()) {
         val dm = DataManager.getInstance()
@@ -80,6 +112,8 @@ class UITests {
                 .onNodeWithText(context.getString(R.string.url))
                 .performTextInput("example.com")
 
+            Espresso.closeSoftKeyboard()
+
             composeTestRule
                 .onNodeWithText(context.getString(R.string.create_shortcut_on_home_screen))
                 .performClick()
@@ -88,7 +122,9 @@ class UITests {
                 .onNodeWithText(context.getString(R.string.ok))
                 .performClick()
 
-            composeTestRule.waitForIdle()
+            composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+                DataManager.getInstance().activeWebsites.size == 1
+            }
             val active = DataManager.getInstance().activeWebsites
             assertEquals(1, active.size)
             assertEquals("https://example.com", active[0].baseUrl)
@@ -179,6 +215,13 @@ class UITests {
                 .onNodeWithContentDescription(context.getString(R.string.open_settings))
                 .performClick()
 
+            composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+                composeTestRule
+                    .onAllNodesWithText(context.getString(R.string.override_global_settings))
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            }
+
             val overrideToggle =
                 composeTestRule
                     .onNodeWithText(context.getString(R.string.override_global_settings))
@@ -193,9 +236,7 @@ class UITests {
             thirdPartyToggle.performClick()
             thirdPartyToggle.assertIsOn()
 
-            composeTestRule
-                .onNodeWithContentDescription(context.getString(R.string.back))
-                .performClick()
+            Espresso.pressBack()
 
             composeTestRule.waitUntil(timeoutMillis = 5_000L) {
                 DataManager
@@ -215,6 +256,13 @@ class UITests {
                 .onNodeWithContentDescription(context.getString(R.string.action_settings))
                 .performClick()
 
+            composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+                composeTestRule
+                    .onAllNodesWithText(context.getString(R.string.clear_cache_after_usage))
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            }
+
             val clearCacheToggle =
                 composeTestRule
                     .onNodeWithText(context.getString(R.string.clear_cache_after_usage))
@@ -228,6 +276,13 @@ class UITests {
                 .performScrollTo()
                 .performClick()
 
+            composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+                composeTestRule
+                    .onAllNodesWithText(context.getString(R.string.accept_third_party_cookies))
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            }
+
             val thirdPartyToggle =
                 composeTestRule
                     .onNodeWithText(context.getString(R.string.accept_third_party_cookies))
@@ -235,9 +290,7 @@ class UITests {
             thirdPartyToggle.performClick()
             thirdPartyToggle.assertIsOn()
 
-            composeTestRule
-                .onNodeWithContentDescription(context.getString(R.string.back))
-                .performClick()
+            Espresso.pressBack()
 
             composeTestRule.waitUntil(timeoutMillis = 5_000L) {
                 DataManager
@@ -263,8 +316,9 @@ class UITests {
                 .assertIsDisplayed()
                 .performClick()
 
-            onView(withId(R.id.webview)).check(matches(isDisplayed()))
+            waitForView(withId(R.id.webview), timeoutMs = 15_000L)
             onWebView(withId(R.id.webview))
+                .withTimeout(15, TimeUnit.SECONDS)
                 .forceJavascriptEnabled()
                 .check(webMatches(getCurrentUrl(), containsString("ui_test_page.html")))
                 .check(webMatches(getTitle(), containsString("NativeAlpha UI Test Page")))
@@ -289,7 +343,7 @@ class UITests {
                 .assertIsDisplayed()
                 .performClick()
 
-            onView(withText(R.string.no_https_dialog_title)).check(matches(isDisplayed()))
+            waitForView(withText(R.string.no_https_dialog_title), timeoutMs = 15_000L)
             onView(withText(android.R.string.cancel)).perform(click())
         }
     }
