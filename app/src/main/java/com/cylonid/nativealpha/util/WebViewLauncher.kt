@@ -390,6 +390,24 @@ object WebViewLauncher {
         candidateSlots: Set<Int>,
         activityManager: ActivityManager,
     ) {
+        closeAndClearSandboxSlotsForWebApps(
+            context = context,
+            webappIds = setOf(webappId),
+            candidateSlots = candidateSlots,
+            activityManager = activityManager,
+        )
+    }
+
+    @JvmStatic
+    fun closeAndClearSandboxSlotsForWebApps(
+        context: Context,
+        webappIds: Set<Int>,
+        candidateSlots: Set<Int>,
+        activityManager: ActivityManager,
+    ) {
+        if (webappIds.isEmpty() && candidateSlots.isEmpty()) {
+            return
+        }
         withCrossProcessSlotLock(context) { slotOwners, _ ->
             val nowMs = SystemClock.elapsedRealtime()
             val bootCount = currentBootCount(context)
@@ -400,7 +418,7 @@ object WebViewLauncher {
                 val baseIntent = taskInfo.baseIntent ?: continue
                 val id = baseIntent.getIntExtra(Const.INTENT_WEBAPPID, -1)
                 val slot = getSandboxSlotForComponent(baseIntent.component)
-                if (id == webappId) {
+                if (id in webappIds) {
                     if (slot != Const.NO_CONTAINER) {
                         closedSlots.add(slot)
                     }
@@ -413,7 +431,7 @@ object WebViewLauncher {
                 }
             }
             for ((slot, record) in slotOwners) {
-                if (record.webappId == webappId) {
+                if (record.webappId in webappIds) {
                     closedSlots.add(slot)
                 }
             }
@@ -424,7 +442,7 @@ object WebViewLauncher {
             }
             for (slot in closedSlots) {
                 val record = slotOwners[slot]
-                if (slot !in activeOtherSlots && (record == null || record.webappId == webappId)) {
+                if (slot !in activeOtherSlots && (record == null || record.webappId in webappIds)) {
                     ProcessUtils.killWebSandbox(slot, activityManager)
                     slotOwners.remove(slot)
                 }

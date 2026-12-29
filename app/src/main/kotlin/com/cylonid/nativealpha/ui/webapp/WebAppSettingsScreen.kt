@@ -162,21 +162,23 @@ fun WebAppSettingsScreen(
         val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         if (isGlobalWebApp) {
             if (activityManager != null) {
+                val affectedIds = LinkedHashSet<Int>()
+                val candidateSlots = LinkedHashSet<Int>()
                 for (site in dataManager.websites) {
                     if (site != null && !site.isOverrideGlobalSettings) {
-                        val candidateSlots =
-                            if (site.containerId != Const.NO_CONTAINER) {
-                                setOf(site.containerId)
-                            } else {
-                                emptySet()
-                            }
-                        WebViewLauncher.closeAndClearSandboxSlotsForWebApp(
-                            context = context,
-                            webappId = site.ID,
-                            candidateSlots = candidateSlots,
-                            activityManager = activityManager,
-                        )
+                        affectedIds.add(site.ID)
+                        if (site.containerId != Const.NO_CONTAINER) {
+                            candidateSlots.add(site.containerId)
+                        }
                     }
+                }
+                if (affectedIds.isNotEmpty() || candidateSlots.isNotEmpty()) {
+                    WebViewLauncher.closeAndClearSandboxSlotsForWebApps(
+                        context = context,
+                        webappIds = affectedIds,
+                        candidateSlots = candidateSlots,
+                        activityManager = activityManager,
+                    )
                 }
             }
             currentDraft.containerId = Const.NO_CONTAINER

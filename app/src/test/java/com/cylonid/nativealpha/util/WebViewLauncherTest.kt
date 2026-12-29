@@ -929,4 +929,81 @@ class WebViewLauncherTest {
             blockingTmpDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun testCloseAndClearSandboxSlotsForWebAppsBatchesMultipleAppsWhileProtectingOthers() {
+        val app10 =
+            WebApp("https://app10.example", 10, 0).apply {
+                isUseContainer = true
+                containerId = 0
+            }
+        val app11 =
+            WebApp("https://app11.example", 11, 1).apply {
+                isUseContainer = true
+                containerId = 1
+            }
+        val app12 =
+            WebApp("https://app12.example", 12, 2).apply {
+                isUseContainer = true
+                containerId = 2
+            }
+
+        WebViewLauncher.recordLiveSandboxSlot(context, 0, app10.ID)
+        WebViewLauncher.recordLiveSandboxSlot(context, 1, app11.ID)
+        WebViewLauncher.recordLiveSandboxSlot(context, 2, app12.ID)
+
+        val am = context.getSystemService(ActivityManager::class.java)!!
+        val shadowAm = Shadows.shadowOf(am)
+
+        val task10 = Shadow.newInstanceOf(ActivityManager.AppTask::class.java)
+        val shadowTask10 = Shadow.extract<ShadowLauncherTestAppTask>(task10)
+        shadowTask10.taskInfoValue =
+            ActivityManager.RecentTaskInfo().apply {
+                taskId = 1500
+                numActivities = 1
+                baseIntent = WebViewLauncher.createWebViewIntentForSlot(app10, 0, context)!!
+            }
+
+        val task11 = Shadow.newInstanceOf(ActivityManager.AppTask::class.java)
+        val shadowTask11 = Shadow.extract<ShadowLauncherTestAppTask>(task11)
+        shadowTask11.taskInfoValue =
+            ActivityManager.RecentTaskInfo().apply {
+                taskId = 1501
+                numActivities = 1
+                baseIntent = WebViewLauncher.createWebViewIntentForSlot(app11, 1, context)!!
+            }
+
+        val task12 = Shadow.newInstanceOf(ActivityManager.AppTask::class.java)
+        val shadowTask12 = Shadow.extract<ShadowLauncherTestAppTask>(task12)
+        shadowTask12.taskInfoValue =
+            ActivityManager.RecentTaskInfo().apply {
+                taskId = 1502
+                numActivities = 1
+                baseIntent = WebViewLauncher.createWebViewIntentForSlot(app12, 2, context)!!
+            }
+
+        shadowAm.setAppTasks(listOf(task10, task11, task12))
+        shadowAm.setProcesses(
+            listOf(
+                ActivityManager.RunningAppProcessInfo("${context.packageName}:web_sandbox_0", 4300, emptyArray()),
+                ActivityManager.RunningAppProcessInfo("${context.packageName}:web_sandbox_1", 4301, emptyArray()),
+                ActivityManager.RunningAppProcessInfo("${context.packageName}:web_sandbox_2", 4302, emptyArray()),
+            ),
+        )
+
+        WebViewLauncher.closeAndClearSandboxSlotsForWebApps(
+            context = context,
+            webappIds = setOf(app10.ID, app11.ID),
+            candidateSlots = setOf(0, 1),
+            activityManager = am,
+        )
+
+        assertTrue("app10 task should be finished", shadowTask10.finishedAndRemoved)
+        assertTrue("app11 task should be finished", shadowTask11.finishedAndRemoved)
+        assertFalse("overriding app12 task must stay alive", shadowTask12.finishedAndRemoved)
+        assertEquals(setOf(4300, 4301), ShadowLauncherTestProcess.killedPids.toSet())
+        assertEquals(Const.NO_CONTAINER, WebViewLauncher.getLastSandboxSlot(app10.ID))
+        assertEquals(Const.NO_CONTAINER, WebViewLauncher.getLastSandboxSlot(app11.ID))
+        assertEquals(2, WebViewLauncher.getLastSandboxSlot(app12.ID))
+    }
 }

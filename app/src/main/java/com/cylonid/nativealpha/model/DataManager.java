@@ -161,7 +161,7 @@ public class DataManager {
 		}
 	}
 
-	public void loadAppData() {
+	public synchronized void loadAppData() {
 		Utility.Assert(App.getAppContext() != null, "App.getAppContext() null before loading sharedpref");
 
 		appdata = App.getAppContext().getSharedPreferences(SHARED_PREF_KEY, MODE_PRIVATE);
