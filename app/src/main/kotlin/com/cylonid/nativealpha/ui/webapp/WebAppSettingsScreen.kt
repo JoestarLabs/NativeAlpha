@@ -174,8 +174,10 @@ fun WebAppSettingsScreen(
             dataManager.saveGlobalSettings()
             ShortcutIconUtils.syncPinnedShortcutIntents(context, dataManager.activeWebsites)
         } else {
+            val storedWebApp = dataManager.getWebAppIgnoringGlobalOverride(webappId, true)
+            val fallbackUrl = storedWebApp?.baseUrl?.takeIf { it.isNotBlank() } ?: initialWebApp.baseUrl
             val trimmedTitle = currentDraft.title.trim()
-            val sanitizedUrl = currentDraft.baseUrl.trim().ifEmpty { initialWebApp.baseUrl }
+            val sanitizedUrl = currentDraft.baseUrl.trim().ifEmpty { fallbackUrl }
             if (trimmedTitle != currentDraft.title || sanitizedUrl != currentDraft.baseUrl) {
                 stateViewModel.updateDraft {
                     title = trimmedTitle
@@ -187,6 +189,9 @@ fun WebAppSettingsScreen(
                 val candidateSlots = mutableSetOf<Int>()
                 if (initialWebApp.containerId != Const.NO_CONTAINER) {
                     candidateSlots.add(initialWebApp.containerId)
+                }
+                if (storedWebApp != null && storedWebApp.containerId != Const.NO_CONTAINER) {
+                    candidateSlots.add(storedWebApp.containerId)
                 }
                 if (draftToSave.containerId != Const.NO_CONTAINER) {
                     candidateSlots.add(draftToSave.containerId)

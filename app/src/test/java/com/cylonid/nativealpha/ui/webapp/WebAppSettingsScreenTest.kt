@@ -482,4 +482,48 @@ class WebAppSettingsScreenTest {
             .onNodeWithText(context.getString(R.string.settings_saved))
             .assertIsDisplayed()
     }
+
+    @Test
+    fun testBlankStartUrlAfterImeDonePreservesMostRecentlySavedUrl() {
+        val viewModel = WebAppSettingsViewModel()
+        var navigatedBack = false
+
+        composeTestRule.setContent {
+            NativeAlphaTheme {
+                WebAppSettingsScreen(
+                    webappId = testWebAppId,
+                    onNavigateBack = { navigatedBack = true },
+                    viewModel = viewModel,
+                )
+            }
+        }
+
+        val urlField =
+            composeTestRule.onNode(
+                hasText(context.getString(R.string.start_url)) and hasSetTextAction(),
+            )
+        urlField.performTextReplacement("https://updated.example")
+        urlField.performImeAction()
+        composeTestRule.waitForIdle()
+
+        assertFalse(viewModel.isDirty)
+        assertEquals(
+            "https://updated.example",
+            DataManager.getInstance().getWebAppIgnoringGlobalOverride(testWebAppId, true).baseUrl,
+        )
+
+        urlField.performTextReplacement("   ")
+        composeTestRule.waitForIdle()
+
+        composeTestRule
+            .onNodeWithContentDescription(context.getString(R.string.back))
+            .performClick()
+        composeTestRule.waitForIdle()
+
+        assertTrue(navigatedBack)
+        assertEquals(
+            "https://updated.example",
+            DataManager.getInstance().getWebAppIgnoringGlobalOverride(testWebAppId, true).baseUrl,
+        )
+    }
 }
