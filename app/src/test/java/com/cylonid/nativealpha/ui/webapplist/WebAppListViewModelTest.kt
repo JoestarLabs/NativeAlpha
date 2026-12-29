@@ -186,4 +186,40 @@ class WebAppListViewModelTest {
         assertTrue(dataManager.getWebApp(sandboxedApp.ID)!!.isUseContainer)
         dataManager.settings.globalWebApp.isUseContainer = false
     }
+
+    @Test
+    fun testLoadWebAppsEmitsWhenOnlyTitleChanges() {
+        val initialVersion = viewModel.uiState.value.dataVersion
+        val renamed =
+            WebApp("https://github.com", 1, 1).apply {
+                title = "GitHub Enterprise"
+            }
+        dataManager.replaceWebApp(renamed)
+
+        viewModel.loadWebApps()
+
+        val updated = viewModel.uiState.value
+        assertTrue(updated.dataVersion > initialVersion)
+        assertEquals("GitHub Enterprise", updated.allWebApps.first { it.ID == 1 }.title)
+        assertEquals("GitHub Enterprise", updated.filteredWebApps.first { it.ID == 1 }.title)
+
+        viewModel.onSearchQueryChange("enterprise")
+        val searchState = viewModel.uiState.value
+        assertEquals(1, searchState.filteredWebApps.size)
+        assertEquals("GitHub Enterprise", searchState.filteredWebApps[0].title)
+    }
+
+    @Test
+    fun testLoadWebAppsEmitsAfterInPlaceTitleMutation() {
+        val initialVersion = viewModel.uiState.value.dataVersion
+        dataManager.websites.first { it.ID == 1 }.title = "Renamed In Place"
+        dataManager.saveWebAppData()
+
+        viewModel.loadWebApps()
+
+        val updated = viewModel.uiState.value
+        assertTrue(updated.dataVersion > initialVersion)
+        assertEquals("Renamed In Place", updated.allWebApps.first { it.ID == 1 }.title)
+        assertEquals("Renamed In Place", updated.filteredWebApps.first { it.ID == 1 }.title)
+    }
 }

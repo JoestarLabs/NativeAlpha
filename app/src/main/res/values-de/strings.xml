@@ -201,4 +201,6 @@
     <string name="force_dark_mode_only_system_dark">Nur bei dunklem Systemdesign</string>
     <string name="file_download_complete">%1$s heruntergeladen</string>
     <string name="open">Öffnen</string>
+    <string name="save">Speichern</string>
+    <string name="settings_saved">Einstellungen gespeichert</string>
 </resources>

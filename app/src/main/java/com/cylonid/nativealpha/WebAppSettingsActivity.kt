@@ -19,6 +19,17 @@ class WebAppSettingsActivity : AppCompatActivity() {
 
         val webappId = intent.getIntExtra(Const.INTENT_WEBAPPID, -1)
 
+        supportFragmentManager.setFragmentResultListener(
+            ShortcutDialogFragment.RESULT_KEY_SHORTCUT_SAVED,
+            this,
+        ) { _, bundle ->
+            val updatedId = bundle.getInt(Const.INTENT_WEBAPPID, -1)
+            val updatedTitle = bundle.getString(ShortcutDialogFragment.RESULT_TITLE)
+            if (updatedId == webappId && updatedTitle != null) {
+                viewModel.syncSavedTitle(updatedTitle)
+            }
+        }
+
         setContent {
             NativeAlphaTheme {
                 WebAppSettingsScreen(
