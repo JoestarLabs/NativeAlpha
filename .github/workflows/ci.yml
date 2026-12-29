@@ -82,13 +82,14 @@ jobs:
           profile: pixel_6
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
-          script: |
-            if ! ./gradlew connectedStandardDebugAndroidTest; then
-              echo "::group::Instrumented test XML results"
-              find app/build/outputs/androidTest-results -name '*.xml' -print -exec cat {} + 2>/dev/null || true
-              echo "::endgroup::"
-              exit 1
-            fi
+          script: ./gradlew connectedStandardDebugAndroidTest
+
+      - name: Print Instrumented Test Failure XML
+        if: failure()
+        run: |
+          echo "::group::Instrumented test XML results"
+          find app/build/outputs/androidTest-results -name '*.xml' -print -exec cat {} + 2>/dev/null || true
+          echo "::endgroup::"
 
       - name: Upload Instrumented Test Reports
         if: always()
