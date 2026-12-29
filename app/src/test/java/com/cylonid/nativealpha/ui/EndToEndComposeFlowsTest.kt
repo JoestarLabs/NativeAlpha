@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -18,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -356,5 +358,69 @@ class EndToEndComposeFlowsTest {
         } finally {
             controller.destroy()
         }
+    }
+
+    @Test
+    fun testEditWebAppLabelAndReturnUpdatesListEndToEnd() {
+        val app =
+            WebApp("https://example.com", 0, 0).apply {
+                title = "Example"
+            }
+        dataManager.websites.add(app)
+        dataManager.saveWebAppData()
+
+        val listViewModel = WebAppListViewModel(dataManager)
+        val settingsViewModel = WebAppSettingsViewModel()
+        val screenMode = mutableStateOf("list")
+
+        composeTestRule.setContent {
+            NativeAlphaTheme {
+                when (screenMode.value) {
+                    "list" ->
+                        WebAppListScreen(
+                            viewModel = listViewModel,
+                            onNavigateToSettings = {},
+                            onNavigateToAbout = {},
+                            onOpenWebApp = {},
+                            onOpenWebAppSettings = { screenMode.value = "settings" },
+                            onRequestCreateShortcut = {},
+                        )
+                    "settings" ->
+                        WebAppSettingsScreen(
+                            webappId = 0,
+                            onNavigateBack = {
+                                dataManager.loadAppData()
+                                listViewModel.loadWebApps()
+                                screenMode.value = "list"
+                            },
+                            viewModel = settingsViewModel,
+                        )
+                }
+            }
+        }
+
+        composeTestRule.onNodeWithText("Example").assertIsDisplayed()
+
+        composeTestRule
+            .onNodeWithContentDescription(context.getString(R.string.open_settings))
+            .performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule
+            .onNode(hasText(context.getString(R.string.label)) and hasSetTextAction())
+            .performTextReplacement("My Renamed App")
+        composeTestRule.waitForIdle()
+
+        composeTestRule
+            .onNodeWithText(context.getString(R.string.save))
+            .performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithText("My Renamed App").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Example").assertDoesNotExist()
+        assertEquals(
+            "My Renamed App",
+            dataManager.getWebAppIgnoringGlobalOverride(0, true).title,
+        )
     }
 }

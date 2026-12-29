@@ -201,4 +201,6 @@
     <string name="force_dark_mode_only_system_dark">Solo con tema di sistema scuro</string>
     <string name="file_download_complete">%1$s scaricato</string>
     <string name="open">Apri</string>
+    <string name="save">Salva</string>
+    <string name="settings_saved">Impostazioni salvate</string>
 </resources>

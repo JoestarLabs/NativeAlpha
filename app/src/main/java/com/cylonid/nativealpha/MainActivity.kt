@@ -106,6 +106,12 @@ class MainActivity : AppCompatActivity() {
         AdblockLifecycleHelper(this).trySyncOperation {
             AdblockLifecycleHelper.initAdFilter(applicationContext)
         }
+        supportFragmentManager.setFragmentResultListener(
+            ShortcutDialogFragment.RESULT_KEY_SHORTCUT_SAVED,
+            this,
+        ) { _, _ ->
+            viewModel.loadWebApps()
+        }
         handleIntentExtras(intent)
     }
 

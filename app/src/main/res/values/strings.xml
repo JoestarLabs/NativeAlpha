@@ -205,4 +205,6 @@
     <string name="force_dark_mode_only_system_dark">Only when system theme is dark</string>
     <string name="file_download_complete">Downloaded %1$s</string>
     <string name="open">Open</string>
+    <string name="save">Save</string>
+    <string name="settings_saved">Settings saved</string>
 </resources>

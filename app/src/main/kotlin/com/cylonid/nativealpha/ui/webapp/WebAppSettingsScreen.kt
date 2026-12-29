@@ -6,6 +6,8 @@ import android.app.TimePickerDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.ContextWrapper
+import androidx.activity.compose.BackHandler
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -32,6 +35,7 @@ import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.DarkMode
@@ -62,6 +66,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -84,15 +89,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.cylonid.nativealpha.R
 import com.cylonid.nativealpha.ShortcutDialogFragment
 import com.cylonid.nativealpha.helper.BiometricPromptHelper
@@ -123,6 +130,12 @@ fun WebAppSettingsScreen(
     viewModel: WebAppSettingsViewModel? = null,
 ) {
     val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val focusManager = LocalFocusManager.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+    val settingsSavedMsg = stringResource(R.string.settings_saved)
     val dataManager = remember { DataManager.getInstance() }
     val isGlobalWebApp = webappId == dataManager.settings.globalWebApp.ID
 
@@ -144,6 +157,7 @@ fun WebAppSettingsScreen(
 
     val stateViewModel = viewModel ?: remember { WebAppSettingsViewModel() }
     val webapp = stateViewModel.ensureLoaded(webappId, initialWebApp)
+    val canSave = stateViewModel.isDirty && (isGlobalWebApp || webapp.baseUrl.isNotBlank())
 
     fun updateWebApp(modify: WebApp.() -> Unit) {
         stateViewModel.updateDraft(modify)
@@ -157,22 +171,32 @@ fun WebAppSettingsScreen(
                 ProcessUtils.closeAllWebAppsAndProcesses(activityManager)
                 WebViewLauncher.clearAllSandboxSlotOwners(context)
             }
+            val draftToSave = currentDraft.deepCopy().apply { containerId = Const.NO_CONTAINER }
             currentDraft.containerId = Const.NO_CONTAINER
-            dataManager.settings.globalWebApp = currentDraft
-            dataManager.settings.isUseBuiltinPdfViewer = currentDraft.isUseBuiltinPdfViewer
-            if (currentDraft.isUseContainer) {
+            dataManager.settings.globalWebApp = draftToSave
+            dataManager.settings.isUseBuiltinPdfViewer = draftToSave.isUseBuiltinPdfViewer
+            if (draftToSave.isUseContainer) {
                 dataManager.ensureContainerIdsForGlobalSandbox()
             }
             dataManager.saveGlobalSettings()
             ShortcutIconUtils.syncPinnedShortcutIntents(context, dataManager.activeWebsites)
         } else {
+            val trimmedTitle = currentDraft.title.trim()
+            val sanitizedUrl = currentDraft.baseUrl.trim().ifEmpty { initialWebApp.baseUrl }
+            if (trimmedTitle != currentDraft.title || sanitizedUrl != currentDraft.baseUrl) {
+                stateViewModel.updateDraft {
+                    title = trimmedTitle
+                    baseUrl = sanitizedUrl
+                }
+            }
+            val draftToSave = stateViewModel.draftWebApp ?: return
             if (activityManager != null) {
                 val candidateSlots = mutableSetOf<Int>()
                 if (initialWebApp.containerId != Const.NO_CONTAINER) {
                     candidateSlots.add(initialWebApp.containerId)
                 }
-                if (currentDraft.containerId != Const.NO_CONTAINER) {
-                    candidateSlots.add(currentDraft.containerId)
+                if (draftToSave.containerId != Const.NO_CONTAINER) {
+                    candidateSlots.add(draftToSave.containerId)
                 }
                 WebViewLauncher.closeAndClearSandboxSlotsForWebApp(
                     context = context,
@@ -181,31 +205,36 @@ fun WebAppSettingsScreen(
                     activityManager = activityManager,
                 )
             }
-            dataManager.replaceWebApp(currentDraft)
+            dataManager.replaceWebApp(draftToSave.deepCopy())
             ShortcutIconUtils.syncPinnedShortcutIntents(context, dataManager.activeWebsites)
         }
         stateViewModel.markSaved()
     }
 
-    val lifecycleOwner = context as? LifecycleOwner
     DisposableEffect(lifecycleOwner) {
         val observer =
             LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_PAUSE) {
-                    val isConfigChange = (context as? Activity)?.isChangingConfigurations == true
+                    val isConfigChange = activity?.isChangingConfigurations == true
                     if (stateViewModel.isDirty && !isConfigChange) {
                         saveSettings()
                     }
                 }
             }
-        lifecycleOwner?.lifecycle?.addObserver(observer)
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
-            lifecycleOwner?.lifecycle?.removeObserver(observer)
-            val isConfigChange = (context as? Activity)?.isChangingConfigurations == true
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            val isConfigChange = activity?.isChangingConfigurations == true
             if (stateViewModel.isDirty && !isConfigChange) {
                 saveSettings()
             }
         }
+    }
+
+    BackHandler(enabled = stateViewModel.isDirty) {
+        focusManager.clearFocus()
+        saveSettings()
+        onNavigateBack()
     }
 
     fun showTimePicker(
@@ -233,7 +262,7 @@ fun WebAppSettingsScreen(
     val disableBioPromptTitle = stringResource(R.string.bioprompt_disable_restricition)
 
     fun onBiometricToggle(enable: Boolean) {
-        val fragmentActivity = context as? FragmentActivity
+        val fragmentActivity = activity as? FragmentActivity
         if (fragmentActivity != null) {
             val helper = BiometricPromptHelper(fragmentActivity)
             val promptTitle = if (enable) enableBioPromptTitle else disableBioPromptTitle
@@ -248,8 +277,6 @@ fun WebAppSettingsScreen(
     }
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    val coroutineScope = rememberCoroutineScope()
-    val snackbarHostState = remember { SnackbarHostState() }
     val copiedMessage = stringResource(R.string.about_debug_info_copied)
 
     val screenTitle =
@@ -267,6 +294,19 @@ fun WebAppSettingsScreen(
         }
 
     val isSettingsEnabled = isGlobalWebApp || webapp.isOverrideGlobalSettings
+
+    val imeDoneActions =
+        KeyboardActions(
+            onDone = {
+                focusManager.clearFocus()
+                if (canSave) {
+                    saveSettings()
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar(settingsSavedMsg)
+                    }
+                }
+            },
+        )
 
     Scaffold(
         modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -290,7 +330,13 @@ fun WebAppSettingsScreen(
                 },
                 navigationIcon = {
                     IconButton(
-                        onClick = onNavigateBack,
+                        onClick = {
+                            focusManager.clearFocus()
+                            if (stateViewModel.isDirty) {
+                                saveSettings()
+                            }
+                            onNavigateBack()
+                        },
                         shapes =
                             IconButtonDefaults.shapes(
                                 shape = CircleShape,
@@ -301,6 +347,25 @@ fun WebAppSettingsScreen(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = stringResource(R.string.back),
                         )
+                    }
+                },
+                actions = {
+                    FilledTonalButton(
+                        onClick = {
+                            focusManager.clearFocus()
+                            saveSettings()
+                            onNavigateBack()
+                        },
+                        enabled = canSave,
+                        modifier = Modifier.padding(end = 8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(text = stringResource(R.string.save))
                     }
                 },
                 scrollBehavior = scrollBehavior,
@@ -374,6 +439,8 @@ fun WebAppSettingsScreen(
                             },
                             label = { Text(stringResource(R.string.label)) },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = imeDoneActions,
                             modifier = Modifier.fillMaxWidth(),
                         )
 
@@ -385,7 +452,14 @@ fun WebAppSettingsScreen(
                                 updateWebApp { baseUrl = newUrl }
                             },
                             label = { Text(stringResource(R.string.start_url)) },
+                            isError = webapp.baseUrl.isBlank(),
                             singleLine = true,
+                            keyboardOptions =
+                                KeyboardOptions(
+                                    keyboardType = KeyboardType.Uri,
+                                    imeAction = ImeAction.Done,
+                                ),
+                            keyboardActions = imeDoneActions,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -395,10 +469,13 @@ fun WebAppSettingsScreen(
                         description = stringResource(R.string.create_shortcut_on_home_screen),
                         icon = Icons.Rounded.AppShortcut,
                         onClick = {
-                            val activity = context as? AppCompatActivity
-                            if (activity != null) {
-                                val frag = ShortcutDialogFragment.newInstance(webapp)
-                                frag.show(activity.supportFragmentManager, "SCFetcher-${webapp.ID}")
+                            val appCompatActivity = activity as? AppCompatActivity
+                            if (appCompatActivity != null) {
+                                if (stateViewModel.isDirty) {
+                                    saveSettings()
+                                }
+                                val frag = ShortcutDialogFragment.newInstance(stateViewModel.draftWebApp ?: webapp)
+                                frag.show(appCompatActivity.supportFragmentManager, "SCFetcher-${webapp.ID}")
                             }
                         },
                     )
@@ -944,3 +1021,10 @@ fun WebAppSettingsScreen(
         }
     }
 }
+
+private tailrec fun Context.findActivity(): Activity? =
+    when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.findActivity()
+        else -> null
+    }

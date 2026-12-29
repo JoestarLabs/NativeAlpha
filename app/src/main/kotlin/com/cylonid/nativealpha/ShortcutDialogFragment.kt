@@ -105,6 +105,8 @@ class ShortcutDialogFragment : DialogFragment() {
     var baseUrl: String = ""
 
     companion object {
+        const val RESULT_KEY_SHORTCUT_SAVED = "shortcut_saved_result"
+        const val RESULT_TITLE = "result_title"
         private const val ARG_WEBAPP_ID = "arg_webapp_id"
         private const val ARG_BASE_URL = "arg_base_url"
         private val META_REFRESH_URL_PATTERN =
@@ -464,6 +466,15 @@ class ShortcutDialogFragment : DialogFragment() {
         val stored = DataManager.getInstance().getWebAppIgnoringGlobalOverride(currentWebapp.ID, true)
         stored?.title = finalTitle
         DataManager.getInstance().saveWebAppData()
+        if (isAdded) {
+            parentFragmentManager.setFragmentResult(
+                RESULT_KEY_SHORTCUT_SAVED,
+                Bundle().apply {
+                    putInt(Const.INTENT_WEBAPPID, currentWebapp.ID)
+                    putString(RESULT_TITLE, finalTitle)
+                },
+            )
+        }
 
         if (bitmap != null) {
             ShortcutIconUtils.saveIcon(currentActivity, currentWebapp.ID, bitmap)
