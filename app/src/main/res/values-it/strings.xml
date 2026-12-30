@@ -193,6 +193,11 @@
     <string name="about_debug_info_title">Copia info di debug</string>
     <string name="about_debug_info_desc">Copia la diagnostica di dispositivo, WebView e app per le segnalazioni</string>
     <string name="about_debug_info_copied">Info di debug copiate negli appunti</string>
+    <string name="diagnostics">Diagnostica</string>
+    <string name="copy_web_app_debug_info">Copia info di debug della Web App</string>
+    <string name="copy_web_app_debug_info_desc">Copia le impostazioni effettive di questa Web App e la diagnostica del dispositivo per le segnalazioni</string>
+    <string name="copy_global_web_app_debug_info">Copia info di debug globali delle Web App</string>
+    <string name="copy_global_web_app_debug_info_desc">Copia le impostazioni globali delle Web App e la diagnostica del dispositivo per le segnalazioni</string>
     <string name="force_dark_mode_only_system_dark">Solo con tema di sistema scuro</string>
     <string name="file_download_complete">%1$s scaricato</string>
     <string name="open">Apri</string>

@@ -194,6 +194,11 @@
     <string name="about_debug_info_title">Copiar info de depuración</string>
     <string name="about_debug_info_desc">Copia el diagnóstico del dispositivo, WebView y la app para informes de error</string>
     <string name="about_debug_info_copied">Info de depuración copiada al portapapeles</string>
+    <string name="diagnostics">Diagnóstico</string>
+    <string name="copy_web_app_debug_info">Copiar info de depuración de la app web</string>
+    <string name="copy_web_app_debug_info_desc">Copia la configuración efectiva de esta app web y el diagnóstico del dispositivo para informes de error</string>
+    <string name="copy_global_web_app_debug_info">Copiar info de depuración global de apps web</string>
+    <string name="copy_global_web_app_debug_info_desc">Copia la configuración global de apps web y el diagnóstico del dispositivo para informes de error</string>
     <string name="force_dark_mode_only_system_dark">Solo cuando el tema del sistema es oscuro</string>
     <string name="file_download_complete">%1$s descargado</string>
     <string name="open">Abrir</string>

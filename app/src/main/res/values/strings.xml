@@ -197,6 +197,11 @@
     <string name="about_debug_info_title">Copy debug info</string>
     <string name="about_debug_info_desc">Copy device, WebView, and app diagnostics for bug reports</string>
     <string name="about_debug_info_copied">Debug info copied to clipboard</string>
+    <string name="diagnostics">Diagnostics</string>
+    <string name="copy_web_app_debug_info">Copy web app debug info</string>
+    <string name="copy_web_app_debug_info_desc">Copy this web app\'s effective settings and device diagnostics for bug reports</string>
+    <string name="copy_global_web_app_debug_info">Copy global web app debug info</string>
+    <string name="copy_global_web_app_debug_info_desc">Copy global web app settings and device diagnostics for bug reports</string>
     <string name="force_dark_mode_only_system_dark">Only when system theme is dark</string>
     <string name="file_download_complete">Downloaded %1$s</string>
     <string name="open">Open</string>
