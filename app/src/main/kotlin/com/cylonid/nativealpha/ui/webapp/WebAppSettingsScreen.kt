@@ -479,7 +479,7 @@ fun WebAppSettingsScreen(
                                 if (stateViewModel.isDirty) {
                                     saveSettings()
                                 }
-                                val frag = ShortcutDialogFragment.newInstance(stateViewModel.draftWebApp ?: webapp)
+                                val frag = ShortcutDialogFragment.newInstance((stateViewModel.draftWebApp ?: webapp).deepCopy())
                                 frag.show(appCompatActivity.supportFragmentManager, "SCFetcher-${webapp.ID}")
                             }
                         },
