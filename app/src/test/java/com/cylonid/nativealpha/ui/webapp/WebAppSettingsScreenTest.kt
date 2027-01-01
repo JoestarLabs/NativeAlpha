@@ -732,4 +732,77 @@ class WebAppSettingsScreenTest {
 
         controller.destroy()
     }
+
+    @Test
+    fun testShortcutDialogConfirmAfterRecreationPreservesStoredManifestBaseUrl() {
+        val intent =
+            Intent(context, WebAppSettingsActivity::class.java).apply {
+                putExtra(Const.INTENT_WEBAPPID, testWebAppId)
+            }
+        val controller = Robolectric.buildActivity(WebAppSettingsActivity::class.java, intent).setup()
+        val activity = controller.get()
+        val dm = DataManager.getInstance()
+        val initial = dm.getWebAppIgnoringGlobalOverride(testWebAppId, true)
+
+        // Original dialog created with initial URL A and attached to FragmentManager
+        val originalDialog = ShortcutDialogFragment.newInstance(initial.deepCopy())
+        val originalArgs = Bundle(originalDialog.arguments)
+        activity.supportFragmentManager
+            .beginTransaction()
+            .add(originalDialog, "shortcut-dialog")
+            .commitNow()
+
+        // Metadata fetch saves manifest URL B to storage and updates dialog baseUrl
+        val manifestUrl = "https://manifest.example.com/start"
+        dm.getWebAppIgnoringGlobalOverride(testWebAppId, true).baseUrl = manifestUrl
+        dm.saveWebAppData()
+        originalDialog.baseUrl = manifestUrl
+
+        // Simulate activity + fragment recreation (e.g. device rotation)
+        val savedActivityState = Bundle()
+        controller
+            .pause()
+            .saveInstanceState(savedActivityState)
+            .stop()
+            .destroy()
+
+        val recreatedController =
+            Robolectric
+                .buildActivity(WebAppSettingsActivity::class.java, intent)
+                .create(savedActivityState)
+                .start()
+                .resume()
+        val recreatedActivity = recreatedController.get()
+        val recreatedViewModel = ViewModelProvider(recreatedActivity)[WebAppSettingsViewModel::class.java]
+        recreatedViewModel.ensureLoaded(
+            testWebAppId,
+            dm.getWebAppIgnoringGlobalOverride(testWebAppId, true),
+        )
+
+        val restoredDialog =
+            recreatedActivity.supportFragmentManager.findFragmentByTag("shortcut-dialog") as ShortcutDialogFragment
+        assertEquals(manifestUrl, restoredDialog.baseUrl)
+
+        // Even if recreated with only original stale arguments before a second fetch completes,
+        // confirming must publish the stored manifest URL B rather than overwriting with A
+        val recreatedWithStaleArgs =
+            ShortcutDialogFragment().apply {
+                arguments = Bundle(originalArgs)
+            }
+        recreatedActivity.supportFragmentManager
+            .beginTransaction()
+            .add(recreatedWithStaleArgs, "recreated-shortcut-dialog")
+            .commitNow()
+
+        recreatedWithStaleArgs.addShortcutToHomeScreen("Renamed App", null)
+
+        assertEquals("Renamed App", recreatedViewModel.draftWebApp?.title)
+        assertEquals(manifestUrl, recreatedViewModel.draftWebApp?.baseUrl)
+        assertEquals(
+            manifestUrl,
+            dm.getWebAppIgnoringGlobalOverride(testWebAppId, true).baseUrl,
+        )
+
+        recreatedController.destroy()
+    }
 }
