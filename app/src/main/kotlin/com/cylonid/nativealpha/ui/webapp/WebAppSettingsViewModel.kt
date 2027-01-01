@@ -45,4 +45,12 @@ class WebAppSettingsViewModel : ViewModel() {
         updated.title = newTitle
         draftWebApp = updated
     }
+
+    fun syncSavedBaseUrl(newBaseUrl: String) {
+        val current = draftWebApp ?: return
+        if (current.baseUrl == newBaseUrl) return
+        val updated = WebApp(current)
+        updated.baseUrl = newBaseUrl
+        draftWebApp = updated
+    }
 }
