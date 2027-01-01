@@ -25,6 +25,8 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -246,6 +248,37 @@ jobs:
             --verify-tag \
             --title "v${INPUT_VERSION}" \
             --notes-file /tmp/beta_notes.md
+
+      - name: Attest Beta Release APKs
+        id: attest
+        uses: actions/attest@v4
+        with:
+          subject-path: |
+            app/build/outputs/apk/standard/release/*universal*.apk
+            app/build/outputs/apk/standard/release/*arm64-v8a*.apk
+
+      - name: Append Verification Section to Pre-release Body
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: v${{ inputs.version }}
+          ATTESTATION_URL: ${{ steps.attest.outputs.attestation-url }}
+        run: |
+          if [ -n "$ATTESTATION_URL" ]; then
+            gh release view "$TAG" --json body --jq .body > /tmp/beta_notes.md
+            cat <<EOF >> /tmp/beta_notes.md
+
+          ## Verification
+
+          [![Build Provenance](https://img.shields.io/badge/Build%20Provenance-Attested-brightgreen?logo=github)](${ATTESTATION_URL})
+
+          Verify the downloaded APK(s) with GitHub CLI:
+
+          \`\`\`bash
+          gh attestation verify NativeAlpha-*.apk --repo ${GITHUB_REPOSITORY}
+          \`\`\`
+          EOF
+            gh release edit "$TAG" --notes-file /tmp/beta_notes.md
+          fi
 
       - name: Clean up temporary files
         if: always()

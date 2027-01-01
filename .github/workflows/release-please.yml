@@ -32,6 +32,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -72,6 +74,37 @@ jobs:
             fi
           done
 
-      - name: Clean up keystore
+      - name: Attest Release APKs
+        id: attest
+        uses: actions/attest@v4
+        with:
+          subject-path: |
+            app/build/outputs/apk/standard/release/*universal*.apk
+            app/build/outputs/apk/standard/release/*arm64-v8a*.apk
+
+      - name: Append Verification Section to Release Body
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release-please.outputs.tag_name }}
+          ATTESTATION_URL: ${{ steps.attest.outputs.attestation-url }}
+        run: |
+          if [ -n "$ATTESTATION_URL" ]; then
+            gh release view "$TAG" --json body --jq .body > /tmp/release_notes.md
+            cat <<EOF >> /tmp/release_notes.md
+
+          ## Verification
+
+          [![Build Provenance](https://img.shields.io/badge/Build%20Provenance-Attested-brightgreen?logo=github)](${ATTESTATION_URL})
+
+          Verify the downloaded APK(s) with GitHub CLI:
+
+          \`\`\`bash
+          gh attestation verify NativeAlpha-*.apk --repo ${GITHUB_REPOSITORY}
+          \`\`\`
+          EOF
+            gh release edit "$TAG" --notes-file /tmp/release_notes.md
+          fi
+
+      - name: Clean up temporary files
         if: always()
-        run: rm -f /tmp/release.keystore
+        run: rm -f /tmp/release.keystore /tmp/release_notes.md
