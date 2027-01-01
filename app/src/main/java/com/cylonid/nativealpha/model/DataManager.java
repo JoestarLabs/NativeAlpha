@@ -36,6 +36,7 @@ import java.io.ObjectStreamClass;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -82,9 +83,19 @@ public class DataManager {
 	private static final Gson GSON_WITH_DESERIALIZERS = new GsonBuilder()
 			.registerTypeAdapter(WebApp.class, new WebAppDeserializer())
 			.registerTypeAdapter(GlobalSettings.class, new GlobalSettingsDeserializer()).create();
+	private static final class PermissionApprovals {
+		long allowHttpVersion;
+		long locationVersion;
+		long cameraVersion;
+		long microphoneVersion;
+		long drmVersion;
+	}
+
 	private ArrayList<WebApp> websites;
 	private int max_assigned_ID;
 	private SharedPreferences appdata;
+	private long permissionChangeSeq = 0L;
+	private final Map<Integer, PermissionApprovals> permissionApprovals = new HashMap<>();
 
 	private GlobalSettings settings;
 
@@ -107,7 +118,7 @@ public class DataManager {
 		saveGlobalSettings();
 	}
 
-	public void saveWebAppData() {
+	public synchronized void saveWebAppData() {
 		Utility.Assert(App.getAppContext() != null, "App.getAppContext() null before saving sharedpref");
 
 		appdata = App.getAppContext().getSharedPreferences(SHARED_PREF_KEY, MODE_PRIVATE);
@@ -177,6 +188,11 @@ public class DataManager {
 						}.getType());
 				if (new_websites != null) {
 					checkIfWebAppIdsCollide(websites, new_websites);
+					for (WebApp w : new_websites) {
+						if (w != null) {
+							w.setPermissionSnapshotVersion(permissionChangeSeq);
+						}
+					}
 					websites = new_websites;
 					if (oldDataFormat != DataVersionConverter.getDataFormat(currentDataFormattedJson)) {
 						this.saveWebAppData();
@@ -271,7 +287,10 @@ public class DataManager {
 		editor.apply();
 	}
 
-	public void addWebsite(WebApp new_site) {
+	public synchronized void addWebsite(WebApp new_site) {
+		if (new_site != null) {
+			new_site.setPermissionSnapshotVersion(permissionChangeSeq);
+		}
 		websites.add(new_site);
 		saveWebAppData();
 	}
@@ -381,7 +400,54 @@ public class DataManager {
 		return null;
 	}
 
-	public void replaceWebApp(WebApp webapp) {
+	private PermissionApprovals getOrCreatePermissionApprovals(int webappId) {
+		PermissionApprovals approvals = permissionApprovals.get(webappId);
+		if (approvals == null) {
+			approvals = new PermissionApprovals();
+			permissionApprovals.put(webappId, approvals);
+		}
+		return approvals;
+	}
+
+	private void mergeRecentPermissionApprovals(int webappId, WebApp stored, WebApp target) {
+		if (stored == null) {
+			return;
+		}
+		PermissionApprovals approvals = permissionApprovals.get(webappId);
+		if (approvals == null) {
+			return;
+		}
+		long snapshotVersion = target.getPermissionSnapshotVersion();
+		boolean preserveAllowHttp = approvals.allowHttpVersion > snapshotVersion && stored.isAllowHttp();
+		boolean preserveLocation = approvals.locationVersion > snapshotVersion && stored.isAllowLocationAccess();
+		boolean preserveCamera = approvals.cameraVersion > snapshotVersion && stored.isCameraPermission();
+		boolean preserveMicrophone = approvals.microphoneVersion > snapshotVersion && stored.isMicrophonePermission();
+		boolean preserveDrm = approvals.drmVersion > snapshotVersion && stored.isDrmAllowed();
+		if (!preserveAllowHttp && !preserveLocation && !preserveCamera && !preserveMicrophone && !preserveDrm) {
+			return;
+		}
+		if (!target.isOverrideGlobalSettings() && settings != null && settings.getGlobalWebApp() != null) {
+			target.copySettings(settings.getGlobalWebApp());
+		}
+		if (preserveAllowHttp) {
+			target.setAllowHttp(true);
+		}
+		if (preserveLocation) {
+			target.setAllowLocationAccess(true);
+		}
+		if (preserveCamera) {
+			target.setCameraPermission(true);
+		}
+		if (preserveMicrophone) {
+			target.setMicrophonePermission(true);
+		}
+		if (preserveDrm) {
+			target.setDrmAllowed(true);
+		}
+		target.setOverrideGlobalSettings(true);
+	}
+
+	public synchronized void replaceWebApp(WebApp webapp) {
 		if (webapp == null) {
 			return;
 		}
@@ -390,6 +456,9 @@ public class DataManager {
 			Timber.w("Ignoring replaceWebApp for out-of-bounds id %d (size=%d)", index, websites.size());
 			return;
 		}
+		WebApp stored = websites.get(index);
+		mergeRecentPermissionApprovals(index, stored, webapp);
+		webapp.setPermissionSnapshotVersion(permissionChangeSeq);
 		websites.set(index, webapp);
 		saveWebAppData();
 	}
@@ -408,8 +477,11 @@ public class DataManager {
 		if (!stored.isOverrideGlobalSettings() && settings != null && settings.getGlobalWebApp() != null) {
 			stored.copySettings(settings.getGlobalWebApp());
 		}
+		long seq = ++permissionChangeSeq;
+		getOrCreatePermissionApprovals(webappId).allowHttpVersion = seq;
 		stored.setAllowHttp(true);
 		stored.setOverrideGlobalSettings(true);
+		stored.setPermissionSnapshotVersion(seq);
 		saveWebAppData();
 		return true;
 	}
@@ -438,16 +510,23 @@ public class DataManager {
 		if (!stored.isOverrideGlobalSettings() && settings != null && settings.getGlobalWebApp() != null) {
 			stored.copySettings(settings.getGlobalWebApp());
 		}
+		long seq = ++permissionChangeSeq;
+		PermissionApprovals approvals = getOrCreatePermissionApprovals(webappId);
 		if (WebAppDataProvider.PERMISSION_LOCATION.equals(permission)) {
 			stored.setAllowLocationAccess(true);
+			approvals.locationVersion = seq;
 		} else if (WebAppDataProvider.PERMISSION_CAMERA.equals(permission)) {
 			stored.setCameraPermission(true);
+			approvals.cameraVersion = seq;
 		} else if (WebAppDataProvider.PERMISSION_MICROPHONE.equals(permission)) {
 			stored.setMicrophonePermission(true);
+			approvals.microphoneVersion = seq;
 		} else if (WebAppDataProvider.PERMISSION_DRM.equals(permission)) {
 			stored.setDrmAllowed(true);
+			approvals.drmVersion = seq;
 		}
 		stored.setOverrideGlobalSettings(true);
+		stored.setPermissionSnapshotVersion(seq);
 		saveWebAppData();
 		return true;
 	}

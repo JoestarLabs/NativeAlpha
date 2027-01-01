@@ -59,6 +59,9 @@ data class WebApp(
     var isUseBuiltinPdfViewer = true
     var adBlockSettings = mutableListOf<AdblockConfig>()
 
+    @Transient
+    var permissionSnapshotVersion: Long = 0L
+
     init {
         title = baseUrl.replace("http://", "").replace("https://", "").replace("www.", "")
         initDefaultSettings()
@@ -80,6 +83,7 @@ data class WebApp(
         isUseContainer = other.isUseContainer
         isActiveEntry = other.isActiveEntry
         order = other.order
+        permissionSnapshotVersion = other.permissionSnapshotVersion
         copySettings(other)
     }
 
