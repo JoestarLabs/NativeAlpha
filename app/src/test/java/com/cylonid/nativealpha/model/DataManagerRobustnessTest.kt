@@ -301,4 +301,92 @@ class DataManagerRobustnessTest {
         assertTrue(dataManager.websites[1].isUseAdblock)
         dataManager.settings.globalWebApp.isUseContainer = false
     }
+
+    @Test
+    fun testReplaceWebAppPreservesPermissionApprovedAfterDraftCopyAndRetainsGlobalSettingsCopy() {
+        dataManager.settings.globalWebApp.apply {
+            isForceDarkMode = true
+            isAllowCookies = false
+        }
+        val stored =
+            WebApp("https://perm.example", 0, 0).apply {
+                title = "Initial"
+                isOverrideGlobalSettings = false
+                isForceDarkMode = false
+                isAllowCookies = true
+                isCameraPermission = false
+            }
+        dataManager.addWebsite(stored)
+
+        // Settings screen copies draft before permission approval arrives
+        val draft = WebApp(dataManager.getWebAppIgnoringGlobalOverride(0, true))
+        draft.title = "Renamed"
+
+        // Sandbox approves camera permission while settings screen is open
+        assertTrue(dataManager.enablePermissionAndPersist(0, WebAppDataProvider.PERMISSION_CAMERA))
+
+        // Settings screen saves its stale draft
+        dataManager.replaceWebApp(draft)
+        dataManager.loadAppData()
+
+        val loaded = dataManager.getWebAppIgnoringGlobalOverride(0, true)
+        assertEquals("Renamed", loaded.title)
+        assertTrue(loaded.isCameraPermission)
+        assertTrue(loaded.isOverrideGlobalSettings)
+        assertTrue(loaded.isForceDarkMode)
+        assertFalse(loaded.isAllowCookies)
+    }
+
+    @Test
+    fun testReplaceWebAppPreservesPermissionApprovedAfterDraftCopyWithoutClobberingOverridingEdits() {
+        dataManager.settings.globalWebApp.apply {
+            isForceDarkMode = true
+        }
+        val stored =
+            WebApp("https://override.example", 0, 0).apply {
+                title = "Initial"
+                isOverrideGlobalSettings = true
+                isForceDarkMode = false
+                isAllowLocationAccess = false
+            }
+        dataManager.addWebsite(stored)
+
+        val draft = WebApp(dataManager.getWebAppIgnoringGlobalOverride(0, true))
+        draft.screenOrientation = ScreenOrientation.LANDSCAPE.id
+
+        assertTrue(dataManager.enablePermissionAndPersist(0, WebAppDataProvider.PERMISSION_LOCATION))
+
+        dataManager.replaceWebApp(draft)
+        dataManager.loadAppData()
+
+        val loaded = dataManager.getWebAppIgnoringGlobalOverride(0, true)
+        assertEquals(ScreenOrientation.LANDSCAPE.id, loaded.screenOrientation)
+        assertTrue(loaded.isAllowLocationAccess)
+        assertTrue(loaded.isOverrideGlobalSettings)
+        assertFalse(loaded.isForceDarkMode)
+    }
+
+    @Test
+    fun testReplaceWebAppAllowsDisablingPermissionApprovedBeforeDraftCopy() {
+        val stored =
+            WebApp("https://disable.example", 0, 0).apply {
+                isOverrideGlobalSettings = true
+                isMicrophonePermission = false
+            }
+        dataManager.addWebsite(stored)
+
+        // Permission approved BEFORE settings screen opens
+        assertTrue(dataManager.enablePermissionAndPersist(0, WebAppDataProvider.PERMISSION_MICROPHONE))
+
+        // User opens settings, sees microphone enabled, and explicitly turns it off
+        val draft = WebApp(dataManager.getWebAppIgnoringGlobalOverride(0, true))
+        assertTrue(draft.isMicrophonePermission)
+        draft.isMicrophonePermission = false
+
+        dataManager.replaceWebApp(draft)
+        dataManager.loadAppData()
+
+        val loaded = dataManager.getWebAppIgnoringGlobalOverride(0, true)
+        assertFalse(loaded.isMicrophonePermission)
+    }
 }
