@@ -110,6 +110,7 @@ class ShortcutDialogFragment : DialogFragment() {
         const val RESULT_BASE_URL = "result_base_url"
         private const val ARG_WEBAPP_ID = "arg_webapp_id"
         private const val ARG_BASE_URL = "arg_base_url"
+        private const val STATE_BASE_URL = "state_base_url"
         private val META_REFRESH_URL_PATTERN =
             Pattern.compile(
                 "^.*?(?:^|[;\\s])URL\\s*=\\s*(?:'([^']+)'|\"([^\"]+)\"|([^\\s;'\"]+)).*$",
@@ -208,20 +209,29 @@ class ShortcutDialogFragment : DialogFragment() {
         super.onCreate(savedInstanceState)
         if (webapp == null) {
             val id = arguments?.getInt(ARG_WEBAPP_ID, -1) ?: -1
-            val argBaseUrl = arguments?.getString(ARG_BASE_URL)
+            val savedBaseUrl = savedInstanceState?.getString(STATE_BASE_URL)?.takeIf { it.isNotBlank() }
+            val effectiveBaseUrl = savedBaseUrl ?: arguments?.getString(ARG_BASE_URL)
             if (id != -1) {
                 runCatching {
                     val stored = DataManager.getInstance().getWebApp(id)
-                    if (stored != null && !argBaseUrl.isNullOrBlank()) {
-                        webapp = WebApp(stored).apply { baseUrl = argBaseUrl }
+                    if (stored != null && !effectiveBaseUrl.isNullOrBlank()) {
+                        webapp = WebApp(stored).apply { baseUrl = effectiveBaseUrl }
                     } else {
                         webapp = stored
                     }
-                    baseUrl = argBaseUrl?.takeIf { it.isNotBlank() } ?: webapp?.baseUrl.orEmpty()
+                    baseUrl = effectiveBaseUrl?.takeIf { it.isNotBlank() } ?: webapp?.baseUrl.orEmpty()
                 }
-            } else if (!argBaseUrl.isNullOrBlank()) {
-                baseUrl = argBaseUrl
+            } else if (!effectiveBaseUrl.isNullOrBlank()) {
+                baseUrl = effectiveBaseUrl
             }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        val currentBaseUrl = baseUrl.ifBlank { webapp?.baseUrl.orEmpty() }
+        if (currentBaseUrl.isNotBlank()) {
+            outState.putString(STATE_BASE_URL, currentBaseUrl)
         }
     }
 
@@ -255,6 +265,7 @@ class ShortcutDialogFragment : DialogFragment() {
                         },
                         onBaseUrlUpdated = { webappId, newBaseUrl ->
                             baseUrl = newBaseUrl
+                            arguments?.putString(ARG_BASE_URL, newBaseUrl)
                             publishSavedBaseUrl(webappId, newBaseUrl)
                         },
                         fetchWebappData = { fetchWebappData() },
@@ -469,7 +480,8 @@ class ShortcutDialogFragment : DialogFragment() {
         }
     }
 
-    private fun addShortcutToHomeScreen(
+    @VisibleForTesting
+    internal fun addShortcutToHomeScreen(
         finalTitleInput: String,
         bitmap: Bitmap?,
     ) {
@@ -484,6 +496,9 @@ class ShortcutDialogFragment : DialogFragment() {
         }
         currentWebapp.title = finalTitle
         val stored = DataManager.getInstance().getWebAppIgnoringGlobalOverride(currentWebapp.ID, true)
+        val effectiveBaseUrl = stored?.baseUrl?.takeIf { it.isNotBlank() } ?: currentWebapp.baseUrl
+        currentWebapp.baseUrl = effectiveBaseUrl
+        baseUrl = effectiveBaseUrl
         stored?.title = finalTitle
         DataManager.getInstance().saveWebAppData()
         if (isAdded) {
@@ -492,7 +507,7 @@ class ShortcutDialogFragment : DialogFragment() {
                 Bundle().apply {
                     putInt(Const.INTENT_WEBAPPID, currentWebapp.ID)
                     putString(RESULT_TITLE, finalTitle)
-                    putString(RESULT_BASE_URL, currentWebapp.baseUrl)
+                    putString(RESULT_BASE_URL, effectiveBaseUrl)
                 },
             )
         }
