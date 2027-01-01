@@ -24,9 +24,9 @@ class WebAppSettingsActivity : AppCompatActivity() {
             this,
         ) { _, bundle ->
             val updatedId = bundle.getInt(Const.INTENT_WEBAPPID, -1)
-            val updatedTitle = bundle.getString(ShortcutDialogFragment.RESULT_TITLE)
-            if (updatedId == webappId && updatedTitle != null) {
-                viewModel.syncSavedTitle(updatedTitle)
+            if (updatedId == webappId) {
+                bundle.getString(ShortcutDialogFragment.RESULT_TITLE)?.let(viewModel::syncSavedTitle)
+                bundle.getString(ShortcutDialogFragment.RESULT_BASE_URL)?.let(viewModel::syncSavedBaseUrl)
             }
         }
 

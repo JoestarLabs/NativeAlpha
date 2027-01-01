@@ -1,6 +1,8 @@
 package com.cylonid.nativealpha.ui.webapp
 
 import android.content.Context
+import android.content.Intent
+import android.os.Bundle
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -15,8 +17,11 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import com.cylonid.nativealpha.R
+import com.cylonid.nativealpha.ShortcutDialogFragment
+import com.cylonid.nativealpha.WebAppSettingsActivity
 import com.cylonid.nativealpha.model.DataManager
 import com.cylonid.nativealpha.model.WebApp
 import com.cylonid.nativealpha.ui.theme.NativeAlphaTheme
@@ -28,6 +33,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -632,5 +638,98 @@ class WebAppSettingsScreenTest {
             "https://updated.example",
             DataManager.getInstance().getWebAppIgnoringGlobalOverride(testWebAppId, true).baseUrl,
         )
+    }
+
+    @Test
+    fun testManifestBaseUrlSyncPreservesUrlWhenAnotherSettingIsEditedAndSaved() {
+        val viewModel = WebAppSettingsViewModel()
+        var navigatedBack = false
+
+        composeTestRule.setContent {
+            NativeAlphaTheme {
+                WebAppSettingsScreen(
+                    webappId = testWebAppId,
+                    onNavigateBack = { navigatedBack = true },
+                    viewModel = viewModel,
+                )
+            }
+        }
+
+        val manifestUrl = "https://app.example.com/start"
+        val dm = DataManager.getInstance()
+        dm.getWebAppIgnoringGlobalOverride(testWebAppId, true).baseUrl = manifestUrl
+        dm.saveWebAppData()
+
+        composeTestRule.runOnIdle {
+            viewModel.syncSavedBaseUrl(manifestUrl)
+        }
+        composeTestRule.waitForIdle()
+
+        assertFalse(viewModel.isDirty)
+        composeTestRule
+            .onNodeWithText(context.getString(R.string.save))
+            .assertIsNotEnabled()
+        composeTestRule
+            .onNode(hasText(manifestUrl) and hasSetTextAction())
+            .assertIsDisplayed()
+
+        // Edit another setting and save
+        val zoomToggle =
+            composeTestRule
+                .onNodeWithText(context.getString(R.string.activate_two_finger_zoom))
+                .performScrollTo()
+        zoomToggle.performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule
+            .onNodeWithText(context.getString(R.string.save))
+            .assertIsEnabled()
+            .performClick()
+        composeTestRule.waitForIdle()
+
+        assertTrue(navigatedBack)
+        assertFalse(viewModel.isDirty)
+
+        dm.loadAppData()
+        val saved = dm.getWebAppIgnoringGlobalOverride(testWebAppId, true)
+        assertEquals(manifestUrl, saved.baseUrl)
+        assertTrue(saved.isEnableZooming)
+    }
+
+    @Test
+    fun testActivityFragmentResultSyncsManifestBaseUrlWithoutMarkingDirty() {
+        val intent =
+            Intent(context, WebAppSettingsActivity::class.java).apply {
+                putExtra(Const.INTENT_WEBAPPID, testWebAppId)
+            }
+        val controller = Robolectric.buildActivity(WebAppSettingsActivity::class.java, intent).setup()
+        val activity = controller.get()
+        val viewModel = ViewModelProvider(activity)[WebAppSettingsViewModel::class.java]
+        val initial = DataManager.getInstance().getWebAppIgnoringGlobalOverride(testWebAppId, true)
+        viewModel.ensureLoaded(testWebAppId, initial)
+
+        // Mismatched webappId should be ignored
+        activity.supportFragmentManager.setFragmentResult(
+            ShortcutDialogFragment.RESULT_KEY_SHORTCUT_SAVED,
+            Bundle().apply {
+                putInt(Const.INTENT_WEBAPPID, testWebAppId + 99)
+                putString(ShortcutDialogFragment.RESULT_BASE_URL, "https://other.example.com/start")
+            },
+        )
+        assertEquals("https://example.com", viewModel.draftWebApp?.baseUrl)
+        assertFalse(viewModel.isDirty)
+
+        // Matching webappId updates baseUrl even without RESULT_TITLE (e.g., dialog canceled after metadata load)
+        activity.supportFragmentManager.setFragmentResult(
+            ShortcutDialogFragment.RESULT_KEY_SHORTCUT_SAVED,
+            Bundle().apply {
+                putInt(Const.INTENT_WEBAPPID, testWebAppId)
+                putString(ShortcutDialogFragment.RESULT_BASE_URL, "https://manifest.example.com/app")
+            },
+        )
+        assertEquals("https://manifest.example.com/app", viewModel.draftWebApp?.baseUrl)
+        assertFalse(viewModel.isDirty)
+
+        controller.destroy()
     }
 }

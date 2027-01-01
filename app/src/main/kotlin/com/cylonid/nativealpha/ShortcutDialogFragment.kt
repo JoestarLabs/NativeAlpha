@@ -107,6 +107,7 @@ class ShortcutDialogFragment : DialogFragment() {
     companion object {
         const val RESULT_KEY_SHORTCUT_SAVED = "shortcut_saved_result"
         const val RESULT_TITLE = "result_title"
+        const val RESULT_BASE_URL = "result_base_url"
         private const val ARG_WEBAPP_ID = "arg_webapp_id"
         private const val ARG_BASE_URL = "arg_base_url"
         private val META_REFRESH_URL_PATTERN =
@@ -251,6 +252,10 @@ class ShortcutDialogFragment : DialogFragment() {
                         onConfirm = { finalTitle, bitmap ->
                             addShortcutToHomeScreen(finalTitle, bitmap)
                             dismiss()
+                        },
+                        onBaseUrlUpdated = { webappId, newBaseUrl ->
+                            baseUrl = newBaseUrl
+                            publishSavedBaseUrl(webappId, newBaseUrl)
                         },
                         fetchWebappData = { fetchWebappData() },
                         loadBitmap = { url -> loadBitmap(url) },
@@ -449,6 +454,21 @@ class ShortcutDialogFragment : DialogFragment() {
         )
     }
 
+    private fun publishSavedBaseUrl(
+        webappId: Int,
+        newBaseUrl: String,
+    ) {
+        if (isAdded) {
+            parentFragmentManager.setFragmentResult(
+                RESULT_KEY_SHORTCUT_SAVED,
+                Bundle().apply {
+                    putInt(Const.INTENT_WEBAPPID, webappId)
+                    putString(RESULT_BASE_URL, newBaseUrl)
+                },
+            )
+        }
+    }
+
     private fun addShortcutToHomeScreen(
         finalTitleInput: String,
         bitmap: Bitmap?,
@@ -472,6 +492,7 @@ class ShortcutDialogFragment : DialogFragment() {
                 Bundle().apply {
                     putInt(Const.INTENT_WEBAPPID, currentWebapp.ID)
                     putString(RESULT_TITLE, finalTitle)
+                    putString(RESULT_BASE_URL, currentWebapp.baseUrl)
                 },
             )
         }
@@ -521,6 +542,7 @@ private fun ShortcutDialogContent(
     baseUrl: String,
     onDismiss: () -> Unit,
     onConfirm: (title: String, bitmap: Bitmap?) -> Unit,
+    onBaseUrlUpdated: (webappId: Int, newBaseUrl: String) -> Unit = { _, _ -> },
     fetchWebappData: () -> Array<String?>,
     loadBitmap: (String?) -> Bitmap?,
     getCandidateIconUrls: () -> List<String> = { emptyList() },
@@ -652,6 +674,7 @@ private fun ShortcutDialogContent(
             val stored = DataManager.getInstance().getWebAppIgnoringGlobalOverride(webapp.ID, true)
             stored?.baseUrl = newBaseUrl
             DataManager.getInstance().saveWebAppData()
+            onBaseUrlUpdated(webapp.ID, newBaseUrl)
         }
 
         // Apply title if fetched
