@@ -1,5 +1,54 @@
 # Changelog
 
+## [1.6.10](https://github.com/JoestarLabs/NativeAlpha/compare/v1.6.9...v1.6.10) (2027-01-02)
+
+
+### Features
+
+* **diagnostics:** add per-app and global web app debug info copy in markdown format ([#108](https://github.com/JoestarLabs/NativeAlpha/issues/108)) ([c87efbc](https://github.com/JoestarLabs/NativeAlpha/commit/c87efbc3e9c915088651e725467fbf38c6aaf464))
+* **sandbox:** add global sandbox option in Global Web App Settings ([64a34e4](https://github.com/JoestarLabs/NativeAlpha/commit/64a34e4f07c9c9b688a4bab145881963ea88436b)), refs [#71](https://github.com/JoestarLabs/NativeAlpha/issues/71)
+* **webapp:** add per-app and global screen orientation lock setting ([21717f1](https://github.com/JoestarLabs/NativeAlpha/commit/21717f1366eaa33d52a0bac16b9c9f1aa46d267d))
+* **webview:** add manual force clear cache menu action ([81af677](https://github.com/JoestarLabs/NativeAlpha/commit/81af6773fdf22b16c97e17b15d0b49b0d8e8d86a))
+
+
+### Bug Fixes
+
+* **ci:** allow idempotent retry when beta tag already points to target SHA ([0ca9ecd](https://github.com/JoestarLabs/NativeAlpha/commit/0ca9ecd0d98fde760e6bfd79f998a29fc9525465))
+* **ci:** harden beta release ordering, versionCode bounds, and README wording ([d537cbe](https://github.com/JoestarLabs/NativeAlpha/commit/d537cbe947e6b6102d29ccea8bd12608be0dd7d2))
+* **ci:** harden beta tag creation, draft handling, and stable slot bounds ([87dcf37](https://github.com/JoestarLabs/NativeAlpha/commit/87dcf377e9b913b3ebc2412b2be79c5eab133fde))
+* **ci:** harden instrumented UI tests and upload failure reports ([#113](https://github.com/JoestarLabs/NativeAlpha/issues/113)) ([d2ac318](https://github.com/JoestarLabs/NativeAlpha/commit/d2ac318d4b5dd74973ffbd0f4405dae321650cd3))
+* **data:** serialize replaceWebApp and preserve newer permission approvals ([d943437](https://github.com/JoestarLabs/NativeAlpha/commit/d9434378565c50bfdf0e11bc17467a5e2e3c5e28))
+* **deps:** update androidx dependencies ([c8d0069](https://github.com/JoestarLabs/NativeAlpha/commit/c8d0069432826b15b09cb3307e2940eddf785e5d))
+* **deps:** update dependency org.json:json to v20261213 ([9b99d40](https://github.com/JoestarLabs/NativeAlpha/commit/9b99d40252e63597ba930caddcba7523e3aeccf2))
+* **deps:** update dependency org.testng:testng to v7.13.0 ([56492c7](https://github.com/JoestarLabs/NativeAlpha/commit/56492c738e1c391c86ee97e95e013c01f73f106e))
+* **download:** add WebViewDownloadHelper for blob, data, and authenticated HTTP downloads ([1bb3480](https://github.com/JoestarLabs/NativeAlpha/commit/1bb34800effa7e4da141803e01b67f626073ad06))
+* **download:** address CodeRabbit review feedback on PR [#101](https://github.com/JoestarLabs/NativeAlpha/issues/101) ([ccf62ec](https://github.com/JoestarLabs/NativeAlpha/commit/ccf62ec48f0ea373a6becc6f8ee50fc9f6f082df))
+* **download:** address fourth CodeRabbit review feedback on PR [#101](https://github.com/JoestarLabs/NativeAlpha/issues/101) ([736a16d](https://github.com/JoestarLabs/NativeAlpha/commit/736a16d3ac7c753ec3c420dd44c0cbf32595f8e9))
+* **download:** address second CodeRabbit review feedback on PR [#101](https://github.com/JoestarLabs/NativeAlpha/issues/101) ([e429b99](https://github.com/JoestarLabs/NativeAlpha/commit/e429b99faf97bafe206ace53b927e469dcb16390))
+* **download:** address third CodeRabbit review feedback on PR [#101](https://github.com/JoestarLabs/NativeAlpha/issues/101) ([dccbf28](https://github.com/JoestarLabs/NativeAlpha/commit/dccbf289ae5e94aa0f9b1a9621d2742ee79aed00))
+* **download:** harden filename parsing, manifest storage scope, and snackbar helpers ([109bd75](https://github.com/JoestarLabs/NativeAlpha/commit/109bd75e3792bbb39f7a8ef797709ecc0107a1da))
+* **sandbox:** address CodeRabbit review feedback on PR [#106](https://github.com/JoestarLabs/NativeAlpha/issues/106) ([4757f20](https://github.com/JoestarLabs/NativeAlpha/commit/4757f20b7644bf2636e9ba15796d0745d174edef))
+* **sandbox:** address second CodeRabbit review feedback on PR [#106](https://github.com/JoestarLabs/NativeAlpha/issues/106) ([20b1a1b](https://github.com/JoestarLabs/NativeAlpha/commit/20b1a1b507a3f8c9a7a861f7867ac9147b18d96e))
+* **sandbox:** avoid reactivating deleted apps on HTTP accept and verify settings draft/save ([1e08eb2](https://github.com/JoestarLabs/NativeAlpha/commit/1e08eb248b10ec2198d33a17d5f1bc7a5a821eb2))
+* **sandbox:** avoid stale read-path saves, guard retained IDs, and keep WebView open on swipe launch failure ([0616df6](https://github.com/JoestarLabs/NativeAlpha/commit/0616df649140c44e99dc90518cb6a914b501a55c))
+* **sandbox:** init App context before providers and sync sandbox cache after HTTP allow ([f8c115f](https://github.com/JoestarLabs/NativeAlpha/commit/f8c115f0c9166f2d50d395f18c7ed206b7f862d3))
+* **sandbox:** retain valid containerId on toggle and persist effective settings on HTTP accept ([cc1e0a9](https://github.com/JoestarLabs/NativeAlpha/commit/cc1e0a9cdec5e9640b1f06ec7b08a288d82c9b08))
+* **sandbox:** route HTTP allowance persistence through main-process provider ([3035c2c](https://github.com/JoestarLabs/NativeAlpha/commit/3035c2cb9a0d9e438e0b51245ca80d085485fe00))
+* **sandbox:** use singleTask launch mode for sandboxed WebView activities ([d3f821c](https://github.com/JoestarLabs/NativeAlpha/commit/d3f821c261749894bc7a035b3d831fc7375ee4e2))
+* **shortcut:** restore direct shortcut animations and reduce sandbox process RAM ([4f8c4b1](https://github.com/JoestarLabs/NativeAlpha/commit/4f8c4b197d73088a0d6483a584b7756171fd1785)), refs [#71](https://github.com/JoestarLabs/NativeAlpha/issues/71)
+* **shortcut:** sync pinned shortcuts to active sandbox slots without exhausting rate limits ([da61b40](https://github.com/JoestarLabs/NativeAlpha/commit/da61b404724a26351a5cf796bdd1de22a2aeb64b))
+* **upload:** add WebViewFileChooserHelper supporting ClipData, multi-MIME, and camera capture ([4bb48c1](https://github.com/JoestarLabs/NativeAlpha/commit/4bb48c18b4c2dc3279d75d1eb5992bd016d1c88d))
+* **webapp:** add save action and refresh list after editing web app label ([3749b73](https://github.com/JoestarLabs/NativeAlpha/commit/3749b73bd704b35eaea98f363e4fed57f7cedc1c))
+* **webapp:** address CodeRabbit review feedback on orientation and settings persistence ([bef1f4f](https://github.com/JoestarLabs/NativeAlpha/commit/bef1f4faef2888b842e5780a59a9b340eb1785c6))
+* **webapp:** address CodeRabbit review feedback on PR [#114](https://github.com/JoestarLabs/NativeAlpha/issues/114) ([f63919d](https://github.com/JoestarLabs/NativeAlpha/commit/f63919dbc908880c708347522c3c809d01ba8b0f))
+* **webapp:** batch global sandbox cleanup and synchronize DataManager.loadAppData ([97140ec](https://github.com/JoestarLabs/NativeAlpha/commit/97140ecc1ddfe4b190cc407bfb47c89fed27566c))
+* **webapp:** pass deep copy of draft to ShortcutDialogFragment ([bcb0efa](https://github.com/JoestarLabs/NativeAlpha/commit/bcb0efafb1149ab0559655ee6866f19fdd08b4f4))
+* **webapp:** preserve manifest baseUrl across ShortcutDialogFragment recreation ([5e71797](https://github.com/JoestarLabs/NativeAlpha/commit/5e7179786e8a34f5a760ba43633b883603da9519))
+* **webapp:** sync manifest baseUrl from ShortcutDialogFragment to settings draft ([104ea81](https://github.com/JoestarLabs/NativeAlpha/commit/104ea819c12c9209d05fe4822bb14ca1c6af5090))
+* **webview:** address CodeRabbit review feedback on PR [#107](https://github.com/JoestarLabs/NativeAlpha/issues/107) ([f122c57](https://github.com/JoestarLabs/NativeAlpha/commit/f122c573246f40e83d35cefdadd4ddac6c83dc9f))
+* **webview:** integrate hardened file chooser and unified download helper in WebViewActivity ([09c7b15](https://github.com/JoestarLabs/NativeAlpha/commit/09c7b1557d24c9016b6b092d65468e38096eb020))
+* **webview:** use activity launch handoff and suppress transition on fallback redirects ([198bc3f](https://github.com/JoestarLabs/NativeAlpha/commit/198bc3f955d6ff64406826f76837f6a38f83e766))
+
 ## [1.6.9](https://github.com/JoestarLabs/NativeAlpha/compare/v1.6.8...v1.6.9) (2026-12-08)
 
 
